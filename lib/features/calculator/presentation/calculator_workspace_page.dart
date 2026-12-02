@@ -424,7 +424,7 @@ class _CalculatorWorkspacePageState extends ConsumerState<CalculatorWorkspacePag
   }
 
   // "Rinnenstöße und Pfosten" closed: the calculation takes the moved posts (they change neither price nor BOM), so
-  // the server picture is drawn once for them instead of on every move.
+  // the 3D view draws its GLB once for them and print uses them; the server picture already follows each move.
   void _commitPostPositions() {
     final result = ref.read(calculatorResultProvider).asData?.value;
     final input = result?.raw['input'];
@@ -9935,7 +9935,8 @@ class _CutsAndPostsDialogState extends State<_CutsAndPostsDialog> {
                   'Pfosten an Ecken, Rinnenstößen und Modulstößen bleiben fest (nur zur Information). Jeder freie '
                   'Pfosten steht vorne oder (freistehendes Dach) hinten auf einem freien Sparren oder mittig zwischen '
                   'zwei Sparren, oder seitlich unter dem Statikträger (nur mit Statikträger). Die Pfeile schieben ihn '
-                  'zur vorherigen bzw. nächsten Position der Liste; das Server-Bild folgt nach dem Schließen.',
+                  'zur vorherigen bzw. nächsten Position der Liste. Das Server-Bild folgt kurz nach jeder Änderung, '
+                  'das 3D-Modell nach dem Schließen.',
                   style: note,
                 ),
                 const SizedBox(height: 12),
@@ -13462,10 +13463,16 @@ class _ResultPanel extends StatelessWidget {
         (roofModelState.required && modelIndex >= 0 && selectedStep >= modelIndex);
   }
 
+  // Without a saved, unchanged quote the 3D view shows the GLB of the current calculation (drawn after calculate and
+  // after closing "Rinnenstöße und Pfosten", not stored).
+  CalculatorResult? get _glbCalculation =>
+      needsRecalculation || draft.isEinzelteile ? null : resultAsync.asData?.value;
+
   Future<Map<String, dynamic>> Function()? get _generateGlb {
     final quoteId = loadedQuote?.id ?? savedQuote?.id;
     if ((quoteId ?? '').isEmpty || !isCalculationSaved || needsRecalculation) {
-      return null;
+      final result = _glbCalculation;
+      return result == null ? null : () => documentsRepository.renderCalculationGlb(result.raw);
     }
     return () => documentsRepository.generateGlb(quoteId!);
   }
@@ -13505,8 +13512,9 @@ class _ResultPanel extends StatelessWidget {
 
   String? get _glbStatusKey {
     final quoteId = loadedQuote?.id ?? savedQuote?.id;
-    if ((quoteId ?? '').isEmpty) return null;
-    return '$quoteId:${isCalculationSaved ? 1 : 0}:${needsRecalculation ? 1 : 0}';
+    if ((quoteId ?? '').isNotEmpty && isCalculationSaved && !needsRecalculation) return '$quoteId:1:0';
+    final result = _glbCalculation;
+    return result == null ? null : 'calculation:${identityHashCode(result)}'; // a new result: calculate, posts dialog
   }
 
   @override

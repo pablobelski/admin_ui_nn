@@ -301,22 +301,10 @@ class CalculatorRepository {
     List<String> views = const ['geometry_roof'],
     int? scale,
   }) async {
-    final trace = calculation['trace'];
     final response = await _client.postJson(
       '/api/internal/calculator/roof-preview-image',
       body: {
-        'calculation': {
-          for (final key in const [
-            'input', 'sources', 'weights', 'effectiveSetBom', 'effective_set_bom', 'manualBom', 'manual_bom',
-            'glassLines', 'glass_lines',
-          ])
-            if (calculation[key] != null) key: calculation[key],
-          'trace': [
-            if (trace is List)
-              for (final step in trace)
-                if (step is Map && step['step'] == 'roof_geometry_engine') step,
-          ],
-        },
+        'calculation': _rendererCalculation(calculation),
         'views': views,
         if (scale != null) 'scale': scale,
       },
@@ -328,6 +316,30 @@ class CalculatorRepository {
           if (entry.value is String) '${entry.key}': base64Decode(entry.value as String),
     };
   }
+
+  // The parts of a calculation result the GLB renderer reads, to keep the request small.
+  static Map<String, dynamic> _rendererCalculation(Map<String, dynamic> calculation) {
+    final trace = calculation['trace'];
+    return {
+      for (final key in const [
+        'input', 'sources', 'weights', 'effectiveSetBom', 'effective_set_bom', 'manualBom', 'manual_bom',
+        'glassLines', 'glass_lines',
+      ])
+        if (calculation[key] != null) key: calculation[key],
+      'trace': [
+        if (trace is List)
+          for (final step in trace)
+            if (step is Map && step['step'] == 'roof_geometry_engine') step,
+      ],
+    };
+  }
+
+  /// GLB of a calculation not saved as a quote, drawn by the GLB renderer and returned inline (glb_base64), not
+  /// stored in the Media Library.
+  Future<Map<String, dynamic>> renderCalculationGlb(Map<String, dynamic> calculation) => _client.postJson(
+        '/api/internal/calculator/calculation-glb',
+        body: {'calculation': _rendererCalculation(calculation)},
+      );
 
   Future<Map<String, dynamic>> generateGlb(String quoteId) {
     return _client.postJson(

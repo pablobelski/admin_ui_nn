@@ -528,16 +528,28 @@ class _ModelGeometryPreviewState extends ConsumerState<ModelGeometryPreview> {
     super.dispose();
   }
 
-  // One server picture per calculation content (a recalculation), requested shortly after it settles.
+  // One server picture per calculation content (a recalculation, posts moved in "Rinnenstöße und Pfosten"),
+  // requested shortly after it settles.
   void _scheduleServerRoof() {
-    final calculation = widget.serverRoofCalculation;
-    if (calculation == null || calculation['sources'] is! Map) {
+    final source = widget.serverRoofCalculation;
+    if (source == null || source['sources'] is! Map) {
       _serverRoofTimer?.cancel();
       _serverRoofKey = null;
       _serverRoofImage = null;
       _serverRoofPending = false;
       return;
     }
+    // With the posts now in the draft: they change no price, so the picture follows each move without a calculation.
+    final sourceInput = source['input'];
+    final calculation = sourceInput is Map && sourceInput['roof'] is Map
+        ? {
+            ...source,
+            'input': {
+              ...sourceInput,
+              'roof': {...sourceInput['roof'] as Map, 'post_positions': geometryPreviewPostPositions(widget.geometryParams)},
+            },
+          }
+        : source;
     final input = calculation['input'];
     final key = jsonEncode([
       calculation['sources'],
@@ -576,8 +588,8 @@ class _ModelGeometryPreviewState extends ConsumerState<ModelGeometryPreview> {
     });
   }
 
-  // Posts moved in "Rinnenstöße und Pfosten" show at once in the roof drawn here; the server picture is used again
-  // once it is drawn for them (requested when the dialog closes, calculator_workspace_page).
+  // The server picture only while it shows the posts now in the draft; after a move the frame stays empty until the
+  // picture for them arrives (_buildRoofCanvas). Only if that request fails, the roof is drawn here.
   ui.Image? get _serverRoof =>
       _serverRoofPosts == geometryPreviewPostsKey(widget.geometryParams) ? _serverRoofImage : null;
 
@@ -590,10 +602,12 @@ class _ModelGeometryPreviewState extends ConsumerState<ModelGeometryPreview> {
         oldWidget.staticBeam?.enabled != widget.staticBeam?.enabled) {
       _staticBeamInstructionImageFuture = _loadStaticBeamInstructionImage();
     }
-    if (!identical(oldWidget.serverRoofCalculation, widget.serverRoofCalculation)) {
+    if (!identical(oldWidget.serverRoofCalculation, widget.serverRoofCalculation) ||
+        geometryPreviewPostsKey(oldWidget.geometryParams) != geometryPreviewPostsKey(widget.geometryParams)) {
       _scheduleServerRoof();
     }
     if (oldWidget.glbStatusKey != widget.glbStatusKey) {
+      _isGeneratingGlb = false; // a running generation for the previous key is dropped when it answers
       _hasGeneratedGlb = false;
       _glbResult = null;
       _glbBytes = null;
@@ -605,7 +619,14 @@ class _ModelGeometryPreviewState extends ConsumerState<ModelGeometryPreview> {
   Future<void> _refreshGlbAvailability() async {
     final check = widget.onCheckGeneratedGlb;
     final statusKey = widget.glbStatusKey;
-    if (check == null) return;
+    if (check == null) {
+      // No saved quote GLB: the current calculation's GLB is drawn at once (calculate, posts dialog closed).
+      if (statusKey != null && widget.onGenerateGlb != null && !_autoLoadedGlb) {
+        _autoLoadedGlb = true;
+        unawaited(_generateGlb(openDialog: false));
+      }
+      return;
+    }
     try {
       final available = await check();
       if (!mounted || widget.glbStatusKey != statusKey) return;
@@ -668,9 +689,11 @@ class _ModelGeometryPreviewState extends ConsumerState<ModelGeometryPreview> {
     final generate = widget.onGenerateGlb;
     if (generate == null || _isGeneratingGlb) return;
 
+    final statusKey = widget.glbStatusKey;
     setState(() => _isGeneratingGlb = true);
     try {
       final result = await generate();
+      if (!mounted || widget.glbStatusKey != statusKey) return; // an older calculation
       final queued = result['queued'] == true;
       final statusCode = '${result['status_code'] ?? ''}'.trim().toLowerCase();
       if (queued || statusCode == 'pending' || statusCode == 'running') {
@@ -687,15 +710,16 @@ class _ModelGeometryPreviewState extends ConsumerState<ModelGeometryPreview> {
         return;
       }
       final fileId = '${result['file_id'] ?? ''}'.trim();
-      if (fileId.isEmpty) {
+      final inline = '${result['glb_base64'] ?? ''}'; // a calculation not saved as a quote
+      if (fileId.isEmpty && inline.isEmpty) {
         throw StateError('GLB generation returned no Media Library file id.');
       }
       if (mounted) setState(() => _hasGeneratedGlb = true);
-      final response = await widget.mediaRepository.viewMediaFile(fileId);
-      if (!mounted) return;
+      final bytes = inline.isNotEmpty ? base64Decode(inline) : (await widget.mediaRepository.viewMediaFile(fileId)).bytes;
+      if (!mounted || widget.glbStatusKey != statusKey) return;
       setState(() {
         _glbResult = result;
-        _glbBytes = response.bytes;
+        _glbBytes = bytes;
       });
       if (!openDialog) return;
 
@@ -703,13 +727,15 @@ class _ModelGeometryPreviewState extends ConsumerState<ModelGeometryPreview> {
       final generated = result['generated'] != false;
       showTopNotification(
         context,
-        generated
-            ? '$filename generated and saved to Media Library.'
-            : '$filename is already available in Media Library.',
+        inline.isNotEmpty
+            ? '$filename generated.'
+            : generated
+                ? '$filename generated and saved to Media Library.'
+                : '$filename is already available in Media Library.',
         type: TopNotificationType.success,
       );
       setState(() => _isGeneratingGlb = false);
-      await _showGlbPreview(context, result, response.bytes);
+      await _showGlbPreview(context, result, bytes);
     } catch (error) {
       if (!mounted) return;
       showTopNotification(
@@ -718,7 +744,7 @@ class _ModelGeometryPreviewState extends ConsumerState<ModelGeometryPreview> {
         type: TopNotificationType.error,
       );
     } finally {
-      if (mounted && _isGeneratingGlb) {
+      if (mounted && _isGeneratingGlb && widget.glbStatusKey == statusKey) {
         setState(() => _isGeneratingGlb = false);
       }
     }
@@ -1040,9 +1066,9 @@ class _ModelGeometryPreviewState extends ConsumerState<ModelGeometryPreview> {
     bool alignRoofTop = false,
     bool showRoofTypeInSideInfo = false,
   }) {
-    // Server roof isometry: the frame stays empty until its first picture is here, so the drawing of this widget
-    // is not shown and then swapped for a quite different picture.
-    if (_serverRoofPending && _serverRoofImage == null) return const SizedBox.expand();
+    // Server roof isometry: the frame stays empty until the picture for the current posts is here (first picture,
+    // posts moved in "Rinnenstöße und Pfosten"), so the drawing of this widget and the server picture never mix.
+    if (_serverRoofPending && _serverRoof == null) return const SizedBox.expand();
     return FutureBuilder<ui.Image?>(
       future: _humanImageFuture,
       builder: (context, snapshot) {
@@ -2157,6 +2183,19 @@ List<RoofGeometryParam> geometryPreviewPostParams(Object? positions) => [
             RoofGeometryParam('POST_SIDE_DEPTH', (position['depth_mm'] as num?)?.round()),
           ] else
             RoofGeometryParam(position['edge'] == 'back' ? 'POST_BACK' : 'POST_FRONT', (position['x_mm'] as num?)?.round()),
+    ];
+
+/// roof.post_positions back from the params of geometryPreviewPostParams (whole mm).
+List<Map<String, Object?>> geometryPreviewPostPositions(List<RoofGeometryParam> params) => [
+      for (var i = 0; i < params.length; i++)
+        if (params[i].code == 'POST_FRONT' || params[i].code == 'POST_BACK')
+          {'edge': params[i].code == 'POST_BACK' ? 'back' : 'front', 'x_mm': params[i].valueMm}
+        else if (params[i].code == 'POST_SIDE')
+          {
+            'edge': 'side',
+            'x_mm': params[i].valueMm,
+            'depth_mm': i + 1 < params.length && params[i + 1].code == 'POST_SIDE_DEPTH' ? params[i + 1].valueMm : null,
+          },
     ];
 
 /// The posts of [params] as a comparable text (same posts = same text).
