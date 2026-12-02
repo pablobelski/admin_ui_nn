@@ -503,6 +503,7 @@ class _ModelGeometryPreviewState extends ConsumerState<ModelGeometryPreview> {
   StreamSubscription<JobUpdate>? _jobUpdates;
   // Server roof isometry of widget.serverRoofCalculation; the previous picture stays until the new one arrives.
   ui.Image? _serverRoofImage;
+  String? _serverRoofPosts; // the "Rinnenstöße und Pfosten" posts _serverRoofImage shows
   bool _serverRoofPending = false; // requested, not answered yet
   String? _serverRoofKey;
   Timer? _serverRoofTimer;
@@ -566,9 +567,19 @@ class _ModelGeometryPreviewState extends ConsumerState<ModelGeometryPreview> {
     // Not disposed when replaced: an open enlarged preview may still paint the previous picture.
     setState(() {
       _serverRoofPending = false;
-      if (image != null) _serverRoofImage = image;
+      if (image == null) return;
+      _serverRoofImage = image;
+      final input = calculation['input'];
+      _serverRoofPosts = geometryPreviewPostsKey(
+        geometryPreviewPostParams(input is Map && input['roof'] is Map ? input['roof']['post_positions'] : null),
+      );
     });
   }
+
+  // Posts moved in "Rinnenstöße und Pfosten" show at once in the roof drawn here; the server picture is used again
+  // once it is drawn for them (requested when the dialog closes, calculator_workspace_page).
+  ui.Image? get _serverRoof =>
+      _serverRoofPosts == geometryPreviewPostsKey(widget.geometryParams) ? _serverRoofImage : null;
 
   @override
   void didUpdateWidget(covariant ModelGeometryPreview oldWidget) {
@@ -1043,7 +1054,7 @@ class _ModelGeometryPreviewState extends ConsumerState<ModelGeometryPreview> {
           sideInfoBottomReserve: sideInfoBottomReserve,
           alignRoofTop: alignRoofTop,
           showRoofTypeInSideInfo: showRoofTypeInSideInfo,
-          roofImage: _serverRoofImage,
+          roofImage: _serverRoof,
         );
       },
     );
@@ -1153,7 +1164,7 @@ class _ModelGeometryPreviewState extends ConsumerState<ModelGeometryPreview> {
                             currentUser: currentUser,
                             humanImage: humanImage,
                             staticBeamInstructionImage: instructionImage,
-                            roofImage: _serverRoofImage,
+                            roofImage: _serverRoof,
                           ),
                         ),
                       ),
@@ -2126,20 +2137,31 @@ List<RoofGeometryParam> geometryPreviewParamsFromDraft(CalculatorDraft draft) {
     params.add(RoofGeometryParam('BW$index', tab.blockWidthMm));
     params.add(RoofGeometryParam('TK$index', tab.blockDepthMm));
   }
-  // Free posts placed in "Rinnenstöße und Pfosten" (one param per post, a side post with its depth from the rear
-  // as the next param; read by _distributeSegmentPosts).
-  for (final position in draft.postPositions) {
-    if (position.edge == 'side') {
-      params
-        ..add(RoofGeometryParam('POST_SIDE', position.xMm.round()))
-        ..add(RoofGeometryParam('POST_SIDE_DEPTH', position.depthMm?.round()));
-    } else {
-      params.add(RoofGeometryParam(position.edge == 'back' ? 'POST_BACK' : 'POST_FRONT', position.xMm.round()));
-    }
-  }
+  params.addAll(geometryPreviewPostParams([
+    for (final position in draft.postPositions)
+      {'edge': position.edge, 'x_mm': position.xMm, 'depth_mm': position.depthMm},
+  ]));
+  // Side posts of "Rinnenstöße und Pfosten" stand only under the Statikträger (_freePostPositions).
+  if (draft.addStaticBeamAssembly) params.add(const RoofGeometryParam('STATIC_BEAM', 1));
 
   return params;
 }
+
+/// Free posts placed in "Rinnenstöße und Pfosten" (roof.post_positions) as params, read by _distributeSegmentPosts:
+/// one per post, a side post with its depth from the rear as the next param.
+List<RoofGeometryParam> geometryPreviewPostParams(Object? positions) => [
+      if (positions is List)
+        for (final position in positions.whereType<Map>())
+          if (position['edge'] == 'side') ...[
+            RoofGeometryParam('POST_SIDE', (position['x_mm'] as num?)?.round()),
+            RoofGeometryParam('POST_SIDE_DEPTH', (position['depth_mm'] as num?)?.round()),
+          ] else
+            RoofGeometryParam(position['edge'] == 'back' ? 'POST_BACK' : 'POST_FRONT', (position['x_mm'] as num?)?.round()),
+    ];
+
+/// The posts of [params] as a comparable text (same posts = same text).
+String geometryPreviewPostsKey(List<RoofGeometryParam> params) =>
+    [for (final param in params) if (param.code.startsWith('POST_')) '${param.code}=${param.valueMm}'].join(',');
 
 class RoofGeometryParam {
   const RoofGeometryParam(this.code, this.valueMm);
@@ -5350,10 +5372,22 @@ class _ModelGeometryPreviewPainter extends CustomPainter {
   }
 
   // Positions a free post may take in "Rinnenstöße und Pfosten" (edge, point, name): beam axes and bay centres on
-  // the front and the free rear, the middle of each side (outer sides and steps) and the Statikträger points on it.
+  // the front and the free rear, and on a side (outer sides and steps) only the point under the Statikträger.
   List<(String, Offset, String)> _freePostPositions(_RoofLayout layout) {
     final rafters = _effectiveRafterX(layout);
     final structural = _structuralPriorityPostPoints(layout);
+    // The Statikträger lies at the first profile cut from the rear, as static_z in the GLB renderer; none = no side.
+    double? staticDy;
+    if (geometryParams.any((param) => param.code == 'STATIC_BEAM')) {
+      for (final area in layout.moduleAreas) {
+        final calculation = _calculatedModuleFor(area.index);
+        if (area.corners.length != 4 || calculation == null || calculation.depthMm <= 0) continue;
+        for (final cutMm in calculation.profileCutPositionsMm) {
+          final dy = Offset.lerp(area.corners[0], area.corners[3], 1 - cutMm / calculation.depthMm)!.dy;
+          if (staticDy == null || dy > staticDy) staticDy = dy;
+        }
+      }
+    }
     final positions = <(String, Offset, String)>[];
     void add(String edge, Offset point, String name) {
       if (!positions.any((entry) => (entry.$2 - point).distance < 1)) positions.add((edge, point, name));
@@ -5364,11 +5398,13 @@ class _ModelGeometryPreviewPainter extends CustomPainter {
       final end = edge[1];
       if ((end.dx - start.dx).abs() < 1) {
         final side = start.dx < 1 ? 'links' : (start.dx > layout.widthMm - 1 ? 'rechts' : 'Stufe');
-        add('side', Offset.lerp(start, end, 0.5)!, '$side, Mitte');
-        for (final point in structural) {
-          if (_pointOnPlanSegment(point, start, end) && (point - start).distance > 1 && (point - end).distance > 1) {
-            add('side', point, '$side, Statikträger');
-          }
+        if (staticDy != null &&
+            staticDy > math.min(start.dy, end.dy) + 80 &&
+            staticDy < math.max(start.dy, end.dy) - 80) {
+          // A corner or profile-cut end within 80 mm is the same support (as _mergeNearbyPostPoints).
+          final dy = staticDy;
+          final cutEnd = structural.where((point) => _pointOnPlanSegment(point, start, end) && (point.dy - dy).abs() < 80);
+          add('side', cutEnd.firstOrNull ?? Offset(start.dx, dy), '$side, Statikträger');
         }
         continue;
       }

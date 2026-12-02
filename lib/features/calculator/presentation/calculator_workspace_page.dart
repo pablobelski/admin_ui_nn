@@ -220,6 +220,7 @@ class _CalculatorWorkspacePageState extends ConsumerState<CalculatorWorkspacePag
                               _highlightedGlassFieldIndex = fieldIndex;
                               _highlightedManufacturingFieldKind = fieldIndex == null ? null : kind;
                             }),
+                            onPostsDialogClosed: _commitPostPositions,
                           ),
                         ),
                         const SizedBox(width: 16),
@@ -298,6 +299,7 @@ class _CalculatorWorkspacePageState extends ConsumerState<CalculatorWorkspacePag
                               _highlightedGlassFieldIndex = fieldIndex;
                               _highlightedManufacturingFieldKind = fieldIndex == null ? null : kind;
                             }),
+                            onPostsDialogClosed: _commitPostPositions,
                           ),
                         ),
                         const SizedBox(height: 12),
@@ -419,6 +421,30 @@ class _CalculatorWorkspacePageState extends ConsumerState<CalculatorWorkspacePag
         ],
       ),
     );
+  }
+
+  // "Rinnenstöße und Pfosten" closed: the calculation takes the moved posts (they change neither price nor BOM), so
+  // the server picture is drawn once for them instead of on every move.
+  void _commitPostPositions() {
+    final result = ref.read(calculatorResultProvider).asData?.value;
+    final input = result?.raw['input'];
+    if (result == null || input is! Map || input['roof'] is! Map) return;
+    final roof = ref.read(calculatorDraftProvider).toCalculationJson()['roof'];
+    final positions = (roof is Map ? roof['post_positions'] : null) ?? const [];
+    if (geometryPreviewPostsKey(geometryPreviewPostParams(positions)) ==
+        geometryPreviewPostsKey(geometryPreviewPostParams(input['roof']['post_positions']))) {
+      return;
+    }
+    final patched = CalculatorResult.fromJson({
+      ...result.raw,
+      'input': {
+        ...input,
+        'roof': {...(input['roof'] as Map), 'post_positions': positions},
+      },
+    });
+    // Same price signature: post positions are not part of it.
+    if (identical(result, _calculatedResult)) _calculatedResult = patched;
+    ref.read(calculatorResultProvider.notifier).setData(patched);
   }
 
   String? _priceSignatureForResult(
@@ -1572,6 +1598,7 @@ class _StepCard extends ConsumerWidget {
     required this.onModuleFocusChanged,
     required this.onGlassFieldFocusChanged,
     required this.onManufacturingFieldFocusChanged,
+    required this.onPostsDialogClosed,
   });
 
   final int selectedStep;
@@ -1591,6 +1618,7 @@ class _StepCard extends ConsumerWidget {
   final ValueChanged<int?> onModuleFocusChanged;
   final ValueChanged<int?> onGlassFieldFocusChanged;
   final void Function(String? kind, int? fieldIndex) onManufacturingFieldFocusChanged;
+  final VoidCallback onPostsDialogClosed;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1858,6 +1886,7 @@ class _StepCard extends ConsumerWidget {
               postCount: previewData.postCount,
             );
           },
+          onPostsDialogClosed: onPostsDialogClosed,
           onModuleFocusChanged: onModuleFocusChanged,
           onManufacturingFieldFocusChanged: onManufacturingFieldFocusChanged,
           onUpdateFromDefaults: () => _confirmAndReloadSetContents(context),
@@ -7940,6 +7969,7 @@ class _SetContentsStep extends StatefulWidget {
     required this.mediaRepository,
     required this.weights,
     required this.postPlan,
+    required this.onPostsDialogClosed,
     required this.onModuleFocusChanged,
     required this.onManufacturingFieldFocusChanged,
     required this.onUpdateFromDefaults,
@@ -7957,6 +7987,7 @@ class _SetContentsStep extends StatefulWidget {
   final AdminResourceRepository mediaRepository;
   final Map<String, dynamic> weights;
   final GeometryPreviewPostPlan Function() postPlan;
+  final VoidCallback onPostsDialogClosed;
   final ValueChanged<int?> onModuleFocusChanged;
   final void Function(String? kind, int? fieldIndex) onManufacturingFieldFocusChanged;
   final Future<void> Function() onUpdateFromDefaults;
@@ -8513,6 +8544,7 @@ class _SetContentsStepState extends State<_SetContentsStep> {
         },
       ),
     );
+    if (mounted) widget.onPostsDialogClosed();
   }
 
   // Piece lengths from the cut points; a piece back at its calculated length becomes automatic again.
@@ -9773,26 +9805,50 @@ class _CutsAndPostsDialogState extends State<_CutsAndPostsDialog> {
       return '${side(position.edge)} · ${name.isEmpty ? beam(position.xMm) : '$name · ${position.depthMm?.round()} mm von hinten'}';
     }
 
+    // The positions free post [i] can take, in list order: its own and every one no other free post holds.
+    List<int> choices(int i) => [
+          for (var j = 0; j < plan.positions.length; j++)
+            if (j == plan.free[i] || !plan.free.contains(j)) j,
+        ];
+    // The previous (-1) or next (1) entry of that list, null at its end.
+    int? next(int i, int step) {
+      final list = choices(i);
+      final at = list.indexOf(plan.free[i]) + step;
+      return at < 0 || at >= list.length ? null : list[at];
+    }
+
     // Posts along the gutter side, then the rear and the sides, left to right: fixed ones as text, free ones with a
-    // choice of every free position (front, free rear, sides).
+    // choice of every free position (front, free rear, sides) and arrows to the previous / next one of that list.
     final posts = <(String, double, Widget?, String?)>[
       for (final (kind, edge, x) in plan.fixed) (edge, x, null, '$kind · ${beam(x)}'),
       for (var i = 0; i < plan.free.length; i++)
         (
           plan.positions[plan.free[i]].$1.edge,
           plan.positions[plan.free[i]].$1.xMm,
-          DropdownButtonFormField<int>(
-            key: ValueKey('post-$i-${plan.free[i]}'),
-            initialValue: plan.free[i],
-            isExpanded: true,
-            decoration: const InputDecoration(isDense: true, labelText: 'Position'),
-            items: [
-              for (var j = 0; j < plan.positions.length; j++)
-                if (j == plan.free[i] || !plan.free.contains(j)) DropdownMenuItem(value: j, child: Text(place(j))),
+          Row(
+            children: [
+              Expanded(
+                child: DropdownButtonFormField<int>(
+                  key: ValueKey('post-$i-${plan.free[i]}'),
+                  initialValue: plan.free[i],
+                  isExpanded: true,
+                  decoration: const InputDecoration(isDense: true, labelText: 'Position'),
+                  items: [for (final j in choices(i)) DropdownMenuItem(value: j, child: Text(place(j)))],
+                  onChanged: (j) {
+                    if (j != null) _placePost(plan, i, j);
+                  },
+                ),
+              ),
+              for (final (step, icon, tooltip) in const [
+                (-1, Icons.chevron_left, 'Vorherige Position'),
+                (1, Icons.chevron_right, 'Nächste Position'),
+              ])
+                IconButton(
+                  tooltip: tooltip,
+                  icon: Icon(icon),
+                  onPressed: next(i, step) == null ? null : () => _placePost(plan, i, next(i, step)!),
+                ),
             ],
-            onChanged: (j) {
-              if (j != null) _placePost(plan, i, j);
-            },
           ),
           null,
         ),
@@ -9878,7 +9934,8 @@ class _CutsAndPostsDialogState extends State<_CutsAndPostsDialog> {
                 Text(
                   'Pfosten an Ecken, Rinnenstößen und Modulstößen bleiben fest (nur zur Information). Jeder freie '
                   'Pfosten steht vorne oder (freistehendes Dach) hinten auf einem freien Sparren oder mittig zwischen '
-                  'zwei Sparren, oder seitlich in der Mitte bzw. am Statikträger.',
+                  'zwei Sparren, oder seitlich unter dem Statikträger (nur mit Statikträger). Die Pfeile schieben ihn '
+                  'zur vorherigen bzw. nächsten Position der Liste; das Server-Bild folgt nach dem Schließen.',
                   style: note,
                 ),
                 const SizedBox(height: 12),
