@@ -9696,7 +9696,8 @@ List<_SetContentVisibleRow> _visibleSetContentRows(CalculatorContext contextData
 // "Rinnenstöße und Pfosten". Rinnenstöße: every joint on a beam (numbered left to right along the gutter), every
 // piece within the template limit (gutterSplitThresholdMm); a beam is offered for a cut only between its
 // neighbouring cuts. Pfosten: the supports at corners, Rinnenstöße and module joints are shown for information;
-// each free post goes on a free beam between its neighbours, as the previews and the 3D model place it.
+// each free post goes on a free beam or midway between two beams, between its neighbours, as the previews and the
+// 3D model place it.
 class _CutsAndPostsDialog extends StatefulWidget {
   const _CutsAndPostsDialog({
     required this.totalMm,
@@ -9739,13 +9740,10 @@ class _CutsAndPostsDialogState extends State<_CutsAndPostsDialog> {
         next - x <= widget.maxPieceMm;
   }
 
-  // Free post [index] of [group] on beam [x]; the other placed pieces keep their posts, the rest stay automatic.
-  void _placePost(GeometryPreviewPostPlan plan, GeometryPreviewPostGroup group, int index, double x) {
+  // Free post [post] at plan.positions[position]; the other free posts keep their places.
+  void _placePost(GeometryPreviewPostPlan plan, int post, int position) {
     widget.onPostsChanged([
-      for (final entry in plan.groups)
-        if (entry.manual || identical(entry, group))
-          for (var i = 0; i < entry.postsMm.length; i++)
-            (edge: entry.edge, xMm: identical(entry, group) && i == index ? x : entry.postsMm[i]),
+      for (var i = 0; i < plan.free.length; i++) plan.positions[i == post ? position : plan.free[i]].$1,
     ]);
     setState(() {});
   }
@@ -9757,38 +9755,47 @@ class _CutsAndPostsDialogState extends State<_CutsAndPostsDialog> {
     final note = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
     final plan = widget.postPlan();
     String side(String edge) => switch (edge) { 'front' => 'vorne', 'back' => 'hinten', _ => 'seitlich' };
+    // "Sparren n" on a beam, "Mitte Sparren n–n+1" midway between two beams.
     String beam(double x) {
-      final index = plan.beamsMm.indexWhere((value) => (value - x).abs() < 1);
-      return '${index < 0 ? '' : 'Sparren ${index + 1} · '}${x.round()} mm';
+      final beams = plan.beamsMm;
+      final index = beams.indexWhere((value) => (value - x).abs() < 1);
+      var bay = -1;
+      for (var i = 0; index < 0 && i + 1 < beams.length; i++) {
+        if (((beams[i] + beams[i + 1]) / 2 - x).abs() < 1) bay = i;
+      }
+      final name = index >= 0 ? 'Sparren ${index + 1} · ' : (bay >= 0 ? 'Mitte Sparren ${bay + 1}–${bay + 2} · ' : '');
+      return '$name${x.round()} mm';
+    }
+
+    // A position: vorne/hinten on a beam or bay centre, seitlich in the middle or at the Statikträger.
+    String place(int index) {
+      final (position, name) = plan.positions[index];
+      return '${side(position.edge)} · ${name.isEmpty ? beam(position.xMm) : '$name · ${position.depthMm?.round()} mm von hinten'}';
     }
 
     // Posts along the gutter side, then the rear and the sides, left to right: fixed ones as text, free ones with a
-    // beam choice between their neighbours.
+    // choice of every free position (front, free rear, sides).
     final posts = <(String, double, Widget?, String?)>[
       for (final (kind, edge, x) in plan.fixed) (edge, x, null, '$kind · ${beam(x)}'),
-      for (final group in plan.groups)
-        for (var i = 0; i < group.postsMm.length; i++)
-          (
-            group.edge,
-            group.postsMm[i],
-            DropdownButtonFormField<double>(
-              key: ValueKey('post-${group.edge}-${group.fromMm}-$i-${group.postsMm[i]}'),
-              initialValue: group.postsMm[i],
-              isExpanded: true,
-              decoration: const InputDecoration(isDense: true, labelText: 'Sparren'),
-              items: [
-                for (final x in group.beamsMm)
-                  if ((x - group.postsMm[i]).abs() < 1 ||
-                      (x > (i == 0 ? group.fromMm : group.postsMm[i - 1]) + 1 &&
-                          x < (i == group.postsMm.length - 1 ? group.toMm : group.postsMm[i + 1]) - 1))
-                    DropdownMenuItem(value: x, child: Text(beam(x))),
-              ],
-              onChanged: (x) {
-                if (x != null) _placePost(plan, group, i, x);
-              },
-            ),
-            null,
+      for (var i = 0; i < plan.free.length; i++)
+        (
+          plan.positions[plan.free[i]].$1.edge,
+          plan.positions[plan.free[i]].$1.xMm,
+          DropdownButtonFormField<int>(
+            key: ValueKey('post-$i-${plan.free[i]}'),
+            initialValue: plan.free[i],
+            isExpanded: true,
+            decoration: const InputDecoration(isDense: true, labelText: 'Position'),
+            items: [
+              for (var j = 0; j < plan.positions.length; j++)
+                if (j == plan.free[i] || !plan.free.contains(j)) DropdownMenuItem(value: j, child: Text(place(j))),
+            ],
+            onChanged: (j) {
+              if (j != null) _placePost(plan, i, j);
+            },
           ),
+          null,
+        ),
     ]..sort((a, b) {
         const order = ['front', 'back', 'side'];
         final byEdge = order.indexOf(a.$1).compareTo(order.indexOf(b.$1));
@@ -9870,7 +9877,8 @@ class _CutsAndPostsDialogState extends State<_CutsAndPostsDialog> {
               else ...[
                 Text(
                   'Pfosten an Ecken, Rinnenstößen und Modulstößen bleiben fest (nur zur Information). Jeder freie '
-                  'Pfosten steht auf einem freien Sparren zwischen seinen Nachbarn.',
+                  'Pfosten steht vorne oder (freistehendes Dach) hinten auf einem freien Sparren oder mittig zwischen '
+                  'zwei Sparren, oder seitlich in der Mitte bzw. am Statikträger.',
                   style: note,
                 ),
                 const SizedBox(height: 12),
@@ -9887,7 +9895,7 @@ class _CutsAndPostsDialogState extends State<_CutsAndPostsDialog> {
                 Align(
                   alignment: Alignment.centerRight,
                   child: TextButton(
-                    onPressed: plan.groups.any((group) => group.manual)
+                    onPressed: plan.manual
                         ? () {
                             widget.onPostsChanged(const []);
                             setState(() {});

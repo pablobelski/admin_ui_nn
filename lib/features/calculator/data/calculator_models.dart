@@ -1470,9 +1470,9 @@ class CalculatorMarkiseSelection {
       };
 }
 
-/// A free post placed in "Rinnenstöße und Pfosten": its edge (front = gutter side, back) and the x of its beam
-/// from the left roof edge in mm (roof.post_positions).
-typedef CalculatorPostPosition = ({String edge, double xMm});
+/// A free post placed in "Rinnenstöße und Pfosten": its edge (front = gutter side, back, side), the x from the left
+/// roof edge in mm and, on a side, its depth in mm from the rear (roof.post_positions).
+typedef CalculatorPostPosition = ({String edge, double xMm, double? depthMm});
 
 class CalculatorDraft {
   const CalculatorDraft({
@@ -1650,7 +1650,11 @@ class CalculatorDraft {
       postPositions: [
         for (final position in _list(roof['post_positions']))
           if (_numOrNull(position['x_mm']) != null)
-            (edge: position['edge'] == 'back' ? 'back' : 'front', xMm: _numOrNull(position['x_mm'])!.toDouble()),
+            (
+              edge: position['edge'] == 'back' || position['edge'] == 'side' ? position['edge'] as String : 'front',
+              xMm: _numOrNull(position['x_mm'])!.toDouble(),
+              depthMm: _numOrNull(position['depth_mm'])?.toDouble(),
+            ),
       ],
       markiseEnabled: markise['enabled'] is bool ? markise['enabled'] as bool : false,
       markiseExcludeFromPrice: markise['exclude_from_price'] is bool
@@ -1974,7 +1978,8 @@ class CalculatorDraft {
       'wall_gutter_blende_long_length': wallGutterBlendeLongLength,
       if (postPositions.isNotEmpty)
         'post_positions': [
-          for (final position in postPositions) {'edge': position.edge, 'x_mm': position.xMm},
+          for (final position in postPositions)
+            {'edge': position.edge, 'x_mm': position.xMm, if (position.depthMm != null) 'depth_mm': position.depthMm},
         ],
       'add_static_beam_assembly': addStaticBeamAssembly,
       'static_beam_position_code': staticBeamPositionCode,

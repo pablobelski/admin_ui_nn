@@ -115,33 +115,24 @@ List<(int, CalculatorSetContentItem)> geometryPreviewGutterPieces(CalculatorSetC
   ];
 }
 
-/// Free posts of one edge piece (between fixed supports and Rinnenstöße) for "Rinnenstöße und Pfosten".
-class GeometryPreviewPostGroup {
-  const GeometryPreviewPostGroup({
-    required this.edge,
-    required this.fromMm,
-    required this.toMm,
+/// Posts as the previews and the 3D model place them: the supports that stay (kind, edge, x mm), the free posts
+/// and the positions a free post may take in "Rinnenstöße und Pfosten"; beamsMm numbers the beams ("Sparren n")
+/// left to right.
+class GeometryPreviewPostPlan {
+  const GeometryPreviewPostPlan({
     required this.beamsMm,
-    required this.postsMm,
+    required this.fixed,
+    required this.free,
+    required this.positions,
     required this.manual,
   });
 
-  final String edge; // 'front' (gutter side) or 'back'
-  final double fromMm; // piece bounds, mm from the left roof edge
-  final double toMm;
-  final List<double> beamsMm; // free beam axes of the piece, left to right
-  final List<double> postsMm; // its free posts, left to right
-  final bool manual; // placed in the dialog, else spread evenly
-}
-
-/// Posts as the previews and the 3D model place them: the supports that stay (kind, edge, x mm) and the free
-/// posts per edge piece; beamsMm numbers the beams ("Sparren n") left to right.
-class GeometryPreviewPostPlan {
-  const GeometryPreviewPostPlan({required this.beamsMm, required this.fixed, required this.groups});
-
   final List<double> beamsMm;
   final List<(String, String, double)> fixed;
-  final List<GeometryPreviewPostGroup> groups;
+  final List<int> free; // the free posts, as indices into positions
+  // Front and free rear: beam axes and bay centres (name ''); sides: their middle and Statikträger points (name).
+  final List<(CalculatorPostPosition, String)> positions;
+  final bool manual; // placed in the dialog, else spread evenly
 }
 
 GeometryPreviewPostPlan geometryPreviewPostPlan({
@@ -512,6 +503,7 @@ class _ModelGeometryPreviewState extends ConsumerState<ModelGeometryPreview> {
   StreamSubscription<JobUpdate>? _jobUpdates;
   // Server roof isometry of widget.serverRoofCalculation; the previous picture stays until the new one arrives.
   ui.Image? _serverRoofImage;
+  bool _serverRoofPending = false; // requested, not answered yet
   String? _serverRoofKey;
   Timer? _serverRoofTimer;
 
@@ -542,6 +534,7 @@ class _ModelGeometryPreviewState extends ConsumerState<ModelGeometryPreview> {
       _serverRoofTimer?.cancel();
       _serverRoofKey = null;
       _serverRoofImage = null;
+      _serverRoofPending = false;
       return;
     }
     final input = calculation['input'];
@@ -553,24 +546,28 @@ class _ModelGeometryPreviewState extends ConsumerState<ModelGeometryPreview> {
     ]);
     if (key == _serverRoofKey) return;
     _serverRoofKey = key;
+    _serverRoofPending = true;
     _serverRoofTimer?.cancel();
     _serverRoofTimer = Timer(const Duration(milliseconds: 400), () => unawaited(_loadServerRoof(calculation, key)));
   }
 
   Future<void> _loadServerRoof(Map<String, dynamic> calculation, String key) async {
+    ui.Image? image;
     try {
       final png = (await ref.read(calculatorRepositoryProvider).renderRoofPreviewImages(calculation))['geometry_roof'];
-      if (png == null || !mounted || key != _serverRoofKey) return;
-      final image = await _decodeGeometryPreviewPng(png);
-      if (!mounted || key != _serverRoofKey) {
-        image.dispose();
-        return;
-      }
-      // Not disposed when replaced: an open enlarged preview may still paint the previous picture.
-      setState(() => _serverRoofImage = image);
+      if (png != null && mounted && key == _serverRoofKey) image = await _decodeGeometryPreviewPng(png);
     } catch (_) {
       // Optional picture: the previous one (or the drawing here) stays; the next calculation tries again.
     }
+    if (!mounted || key != _serverRoofKey) {
+      image?.dispose();
+      return;
+    }
+    // Not disposed when replaced: an open enlarged preview may still paint the previous picture.
+    setState(() {
+      _serverRoofPending = false;
+      if (image != null) _serverRoofImage = image;
+    });
   }
 
   @override
@@ -1032,6 +1029,9 @@ class _ModelGeometryPreviewState extends ConsumerState<ModelGeometryPreview> {
     bool alignRoofTop = false,
     bool showRoofTypeInSideInfo = false,
   }) {
+    // Server roof isometry: the frame stays empty until its first picture is here, so the drawing of this widget
+    // is not shown and then swapped for a quite different picture.
+    if (_serverRoofPending && _serverRoofImage == null) return const SizedBox.expand();
     return FutureBuilder<ui.Image?>(
       future: _humanImageFuture,
       builder: (context, snapshot) {
@@ -1305,6 +1305,11 @@ Widget _buildGeometryCanvasFor(
   double? overallDimensionsTop,
   ui.Image? roofImage,
 }) {
+  // With the server roof isometry, heights and angle that the draft does not hold (e.g. a roof entered by angle
+  // only, UKW from the template) come from the server calculation, so the side panel shows its UKW and slope blocks.
+  final serverGeometry = (widget.serverRoofCalculation?['sources'] as Map?)?['roof_geometry'];
+  int? serverValue(String key) =>
+      serverGeometry is Map && serverGeometry[key] is num ? (serverGeometry[key] as num).round() : null;
   return CustomPaint(
     painter: _ModelGeometryPreviewPainter(
       modelCode: widget.modelCode,
@@ -1333,9 +1338,9 @@ Widget _buildGeometryCanvasFor(
       highlightedManufacturingFieldKind: clearHighlight
           ? null
           : widget.highlightedManufacturingFieldKind,
-      roofAngleDeg: widget.roofAngleDeg,
-      rearHeightMm: widget.rearHeightMm,
-      frontHeightMm: widget.frontHeightMm,
+      roofAngleDeg: widget.roofAngleDeg ?? serverValue('angle_deg'),
+      rearHeightMm: widget.rearHeightMm ?? serverValue('rear_height_mm'),
+      frontHeightMm: widget.frontHeightMm ?? serverValue('front_height_mm'),
       roofParameters: widget.roofParameters,
       calculatedModules: widget.calculatedModules,
       wallMounted: widget.wallMounted,
@@ -2121,9 +2126,16 @@ List<RoofGeometryParam> geometryPreviewParamsFromDraft(CalculatorDraft draft) {
     params.add(RoofGeometryParam('BW$index', tab.blockWidthMm));
     params.add(RoofGeometryParam('TK$index', tab.blockDepthMm));
   }
-  // Free posts placed in "Rinnenstöße und Pfosten" (one param per post, read by _distributeSegmentPosts).
+  // Free posts placed in "Rinnenstöße und Pfosten" (one param per post, a side post with its depth from the rear
+  // as the next param; read by _distributeSegmentPosts).
   for (final position in draft.postPositions) {
-    params.add(RoofGeometryParam(position.edge == 'back' ? 'POST_BACK' : 'POST_FRONT', position.xMm.round()));
+    if (position.edge == 'side') {
+      params
+        ..add(RoofGeometryParam('POST_SIDE', position.xMm.round()))
+        ..add(RoofGeometryParam('POST_SIDE_DEPTH', position.depthMm?.round()));
+    } else {
+      params.add(RoofGeometryParam(position.edge == 'back' ? 'POST_BACK' : 'POST_FRONT', position.xMm.round()));
+    }
   }
 
   return params;
@@ -5016,8 +5028,8 @@ class _ModelGeometryPreviewPainter extends CustomPainter {
 
   GeometryPreviewPostPlan _postPlan() {
     final layout = _layoutFor(_shapeFromText('${modelCode ?? ''} ${modelLabel ?? ''}'), _GeometryParamBag(geometryParams));
-    final groups = <GeometryPreviewPostGroup>[];
-    final posts = _effectivePostPoints(layout, groups);
+    final freeIndices = <int>[];
+    final posts = _effectivePostPoints(layout, freeIndices);
     String edgeOf(Offset point) =>
         _pointOnEdge(point, layout.front) ? 'front' : (_pointOnEdge(point, layout.back) ? 'back' : 'side');
     bool near(List<Offset> points, Offset point) => points.any((entry) => (entry - point).distance < 1);
@@ -5028,20 +5040,42 @@ class _ModelGeometryPreviewPainter extends CustomPainter {
       ..._segmentJointPostPoints(layout, layout.front, const []),
       ..._segmentJointPostPoints(layout, layout.back, const []),
     ];
+    final fixedPosts = [for (var i = 0; i < posts.length; i++) if (!freeIndices.contains(i)) posts[i]];
+    final positions = [
+      for (final entry in _freePostPositions(layout))
+        if (!near(fixedPosts, entry.$2)) entry,
+    ];
+    final free = <int>[];
+    for (final i in freeIndices) {
+      final index = positions.indexWhere((entry) => (entry.$2 - posts[i]).distance < 1);
+      if (index < 0) {
+        fixedPosts.add(posts[i]);
+      } else {
+        free.add(index);
+      }
+    }
     final fixed = [
-      for (final post in posts)
-        if (!groups.any((group) => group.edge == edgeOf(post) && group.postsMm.any((x) => (x - post.dx).abs() < 1)))
-          (
-            near(cuts, post) ? 'Rinnenstoß' : (near(corners, post) ? 'Ecke' : (near(joints, post) ? 'Modulstoß' : 'Stütze')),
-            edgeOf(post),
-            post.dx,
-          ),
+      for (final post in fixedPosts)
+        (
+          near(cuts, post) ? 'Rinnenstoß' : (near(corners, post) ? 'Ecke' : (near(joints, post) ? 'Modulstoß' : 'Stütze')),
+          edgeOf(post),
+          post.dx,
+        ),
     ]..sort((a, b) => a.$3.compareTo(b.$3));
-    return GeometryPreviewPostPlan(beamsMm: _effectiveRafterX(layout), fixed: fixed, groups: groups);
+    return GeometryPreviewPostPlan(
+      beamsMm: _effectiveRafterX(layout),
+      fixed: fixed,
+      free: free,
+      positions: [
+        for (final (edge, point, name) in positions)
+          ((edge: edge, xMm: point.dx, depthMm: edge == 'side' ? layout.depthMm - point.dy : null), name),
+      ],
+      manual: geometryParams.any((param) => param.code.startsWith('POST_')),
+    );
   }
 
-  // [groups] collects the free posts per edge piece for "Rinnenstöße und Pfosten" (geometryPreviewPostPlan).
-  List<Offset> _effectivePostPoints(_RoofLayout layout, [List<GeometryPreviewPostGroup>? groups]) {
+  // [free] collects the indices of the free posts for "Rinnenstöße und Pfosten" (geometryPreviewPostPlan).
+  List<Offset> _effectivePostPoints(_RoofLayout layout, [List<int>? free]) {
     // Leave the canonical support points free when the active BOM has no posts;
     // _recommendedPostPoints then renders the minimum assumed supports dashed.
     if (postCount <= 0) return const [];
@@ -5100,7 +5134,7 @@ class _ModelGeometryPreviewPainter extends CustomPainter {
       }
 
       fillStandard(postCount);
-      return _distributeSegmentPosts(layout, points, groups);
+      return _distributeSegmentPosts(layout, points, free);
     }
 
     final preferredModules = _preferredPostModuleIndices();
@@ -5183,18 +5217,20 @@ class _ModelGeometryPreviewPainter extends CustomPainter {
       }
     }
 
-    return _distributeSegmentPosts(layout, points, groups);
+    return _distributeSegmentPosts(layout, points, free);
   }
 
   // Keep the chosen side and priority supports. Redistribute only the remaining
-  // posts on each module-width segment, snapping the whole group to free beams.
+  // posts on each module-width segment, snapping the whole group to free beams
+  // and bay centres between two beams.
   // Free posts placed in "Rinnenstöße und Pfosten" (params POST_FRONT / POST_BACK)
   // replace the even spread of a piece when they are exactly its free posts on its
-  // free beams; otherwise (other post count or geometry) the spread stays.
+  // free positions; otherwise (other post count or geometry) the spread stays.
+  // Placed on any edge (also POST_SIDE), they replace the spread when they are exactly all free posts.
   List<Offset> _distributeSegmentPosts(
     _RoofLayout layout,
     List<Offset> posts, [
-    List<GeometryPreviewPostGroup>? groups,
+    List<int>? free,
   ]) {
     final structural = _structuralPriorityPostPoints(layout);
     final gutterCuts = _gutterCutPostPoints(layout);
@@ -5206,6 +5242,7 @@ class _ModelGeometryPreviewPainter extends CustomPainter {
       if (structural.isEmpty && !wallMounted) ..._segmentJointPostPoints(layout, layout.back, const []),
     ];
     final result = List<Offset>.from(posts);
+    final freeIndices = <int>[];
     final boundaries = layout.moduleAreas.expand((area) => area.corners.map((point) => point.dx)).toSet();
     final cutX = gutterCuts.map((point) => point.dx).toList()..sort();
     final rafters = _effectiveRafterX(layout);
@@ -5247,10 +5284,15 @@ class _ModelGeometryPreviewPainter extends CustomPainter {
           final group = indices.sublist(next, next + counts[p]);
           next += counts[p];
           if (group.isEmpty) continue;
-          final candidates = _uniquePoints([
-            for (final x in rafters)
-              if (x >= pieces[p] && x <= pieces[p + 1]) at(x),
-          ]).where((point) => !occupied.any((other) => (other - point).distance < 1)).toList()
+          final xs = [for (final x in rafters) if (x >= pieces[p] && x <= pieces[p + 1]) x];
+          // A post may also stand midway between two beams (front and rear edge); the even spread then takes a beam
+          // only where one lies at the middle (the same in the GLB renderer).
+          xs
+            ..addAll([for (var i = 0; i + 1 < xs.length; i++) (xs[i] + xs[i + 1]) / 2])
+            ..sort();
+          final candidates = _uniquePoints([for (final x in xs) at(x)])
+              .where((point) => !occupied.any((other) => (other - point).distance < 1))
+              .toList()
             ..sort((a, b) => a.dx.compareTo(b.dx));
           // More requested posts than free crossings cannot be represented without
           // changing the side/count. Preserve that pre-existing exceptional layout.
@@ -5271,18 +5313,75 @@ class _ModelGeometryPreviewPainter extends CustomPainter {
           for (var i = 0; i < group.length; i++) {
             result[group[i]] = candidates[picks[i]];
           }
-          groups?.add(GeometryPreviewPostGroup(
-            edge: edgeKind,
-            fromMm: pieces[p],
-            toMm: pieces[p + 1],
-            beamsMm: [for (final point in candidates) point.dx],
-            postsMm: [for (final index in picks) candidates[index].dx],
-            manual: manual,
-          ));
+          freeIndices.addAll(group);
         }
       }
     }
+    // Free posts moved in "Rinnenstöße und Pfosten" to any edge (the same in the GLB renderer): a side post is
+    // POST_SIDE (x) followed by POST_SIDE_DEPTH (mm from the rear).
+    final positions = _freePostPositions(layout);
+    final placed = <Offset?>[];
+    for (var i = 0; i < geometryParams.length; i++) {
+      final param = geometryParams[i];
+      final edge = const {'POST_FRONT': 'front', 'POST_BACK': 'back', 'POST_SIDE': 'side'}[param.code];
+      if (edge == null || param.valueMm == null) continue;
+      final depth = edge == 'side' && i + 1 < geometryParams.length && geometryParams[i + 1].code == 'POST_SIDE_DEPTH'
+          ? geometryParams[i + 1].valueMm
+          : null;
+      placed.add(positions
+          .where((entry) =>
+              entry.$1 == edge &&
+              (entry.$2.dx - param.valueMm!).abs() < 1 &&
+              (edge != 'side' || (depth != null && (layout.depthMm - entry.$2.dy - depth).abs() < 1)))
+          .firstOrNull
+          ?.$2);
+    }
+    final occupied = [for (var i = 0; i < result.length; i++) if (!freeIndices.contains(i)) result[i]];
+    if (placed.isNotEmpty &&
+        placed.length == freeIndices.length &&
+        placed.every((point) => point != null && !occupied.any((other) => (other - point).distance < 1)) &&
+        _uniquePoints(placed.cast<Offset>()).length == placed.length) {
+      for (var i = 0; i < placed.length; i++) {
+        result[freeIndices[i]] = placed[i]!;
+      }
+    }
+    free?.addAll(freeIndices);
     return result;
+  }
+
+  // Positions a free post may take in "Rinnenstöße und Pfosten" (edge, point, name): beam axes and bay centres on
+  // the front and the free rear, the middle of each side (outer sides and steps) and the Statikträger points on it.
+  List<(String, Offset, String)> _freePostPositions(_RoofLayout layout) {
+    final rafters = _effectiveRafterX(layout);
+    final structural = _structuralPriorityPostPoints(layout);
+    final positions = <(String, Offset, String)>[];
+    void add(String edge, Offset point, String name) {
+      if (!positions.any((entry) => (entry.$2 - point).distance < 1)) positions.add((edge, point, name));
+    }
+
+    for (final edge in _freePerimeterSegments(layout)) {
+      final start = edge[0];
+      final end = edge[1];
+      if ((end.dx - start.dx).abs() < 1) {
+        final side = start.dx < 1 ? 'links' : (start.dx > layout.widthMm - 1 ? 'rechts' : 'Stufe');
+        add('side', Offset.lerp(start, end, 0.5)!, '$side, Mitte');
+        for (final point in structural) {
+          if (_pointOnPlanSegment(point, start, end) && (point - start).distance > 1 && (point - end).distance > 1) {
+            add('side', point, '$side, Statikträger');
+          }
+        }
+        continue;
+      }
+      final xs = [for (final x in rafters) if (x >= math.min(start.dx, end.dx) && x <= math.max(start.dx, end.dx)) x];
+      xs
+        ..addAll([for (var i = 0; i + 1 < xs.length; i++) (xs[i] + xs[i + 1]) / 2])
+        ..sort();
+      final kind = _pointOnEdge(Offset.lerp(start, end, 0.5)!, layout.front) ? 'front' : 'back';
+      for (final x in xs) {
+        add(kind, Offset.lerp(start, end, (x - start.dx) / (end.dx - start.dx))!, '');
+      }
+    }
+    return positions;
   }
 
   // Minimum total squared distance to i/(count+1), with distinct ordered beams.
