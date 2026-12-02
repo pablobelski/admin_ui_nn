@@ -9799,16 +9799,26 @@ class _CutsAndPostsDialogState extends State<_CutsAndPostsDialog> {
       return '$name${x.round()} mm';
     }
 
-    // A position: vorne/hinten on a beam or bay centre, seitlich in the middle or at the Statikträger.
+    // A position: vorne/hinten on a beam or bay centre (or still at its automatic place), seitlich under the
+    // Statikträger.
     String place(int index) {
-      final (position, name) = plan.positions[index];
-      return '${side(position.edge)} · ${name.isEmpty ? beam(position.xMm) : '$name · ${position.depthMm?.round()} mm von hinten'}';
+      final (position, name, _) = plan.positions[index];
+      final where = position.edge == 'side'
+          ? '$name · ${position.depthMm?.round()} mm von hinten'
+          : (name.isEmpty ? beam(position.xMm) : '$name · ${position.xMm.round()} mm');
+      return '${side(position.edge)} · $where';
     }
 
-    // The positions free post [i] can take, in list order: its own and every one no other free post holds.
+    // The positions free post [i] can take, in list order: its own and every one at least one glass pane from the
+    // other free posts (fixed posts and the roof sides are already kept at that distance by the plan).
     List<int> choices(int i) => [
           for (var j = 0; j < plan.positions.length; j++)
-            if (j == plan.free[i] || !plan.free.contains(j)) j,
+            if (j == plan.free[i] ||
+                ![
+                  for (var k = 0; k < plan.free.length; k++)
+                    if (k != i) plan.positions[plan.free[k]].$3,
+                ].any((other) => (other - plan.positions[j].$3).distance < plan.paneMm))
+              j,
         ];
     // The previous (-1) or next (1) entry of that list, null at its end.
     int? next(int i, int step) {
@@ -9932,11 +9942,12 @@ class _CutsAndPostsDialogState extends State<_CutsAndPostsDialog> {
                 Text('Keine Pfosten im Set.', style: note)
               else ...[
                 Text(
-                  'Pfosten an Ecken, Rinnenstößen und Modulstößen bleiben fest (nur zur Information). Jeder freie '
-                  'Pfosten steht vorne oder (freistehendes Dach) hinten auf einem freien Sparren oder mittig zwischen '
-                  'zwei Sparren, oder seitlich unter dem Statikträger (nur mit Statikträger). Die Pfeile schieben ihn '
-                  'zur vorherigen bzw. nächsten Position der Liste. Das Server-Bild folgt kurz nach jeder Änderung, '
-                  'das 3D-Modell nach dem Schließen.',
+                  'Pfosten an Ecken, Rinnenstößen und Modulstößen bleiben fest (nur zur Information). Freie Pfosten '
+                  'stehen automatisch in gleichen Abständen. Von Hand steht ein freier Pfosten vorne oder '
+                  '(freistehendes Dach) hinten auf einem freien Sparren oder mittig zwischen zwei Sparren, oder '
+                  'seitlich unter dem Statikträger (nur mit Statikträger), mindestens eine Glasbreite vom Seitenrand '
+                  'und von anderen Pfosten entfernt. Die Pfeile schieben ihn zur vorherigen bzw. nächsten Position der '
+                  'Liste. Das Server-Bild folgt kurz nach jeder Änderung, das 3D-Modell nach dem Schließen.',
                   style: note,
                 ),
                 const SizedBox(height: 12),

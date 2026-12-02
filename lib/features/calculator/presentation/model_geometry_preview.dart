@@ -125,14 +125,17 @@ class GeometryPreviewPostPlan {
     required this.free,
     required this.positions,
     required this.manual,
+    required this.paneMm,
   });
 
   final List<double> beamsMm;
   final List<(String, String, double)> fixed;
   final List<int> free; // the free posts, as indices into positions
-  // Front and free rear: beam axes and bay centres (name ''); sides: their middle and Statikträger points (name).
-  final List<(CalculatorPostPosition, String)> positions;
+  // Front and free rear: beam axes and bay centres (name ''), a post's automatic place ('automatisch'); sides: the
+  // point under the Statikträger (name). With its point in the plan (mm).
+  final List<(CalculatorPostPosition, String, Offset)> positions;
   final bool manual; // placed in the dialog, else spread evenly
+  final double paneMm; // a post placed by hand keeps one glass pane to the other posts
 }
 
 GeometryPreviewPostPlan geometryPreviewPostPlan({
@@ -5104,17 +5107,17 @@ class _ModelGeometryPreviewPainter extends CustomPainter {
     final fixedPosts = [for (var i = 0; i < posts.length; i++) if (!freeIndices.contains(i)) posts[i]];
     final positions = [
       for (final entry in _freePostPositions(layout))
-        if (!near(fixedPosts, entry.$2)) entry,
+        if (!fixedPosts.any((post) => (post - entry.$2).distance < _paneMm)) entry,
     ];
-    final free = <int>[];
+    // A post spread automatically (equal gaps) keeps its place as an entry of its edge, by x.
     for (final i in freeIndices) {
-      final index = positions.indexWhere((entry) => (entry.$2 - posts[i]).distance < 1);
-      if (index < 0) {
-        fixedPosts.add(posts[i]);
-      } else {
-        free.add(index);
-      }
+      if (positions.any((entry) => (entry.$2 - posts[i]).distance < 1)) continue;
+      final edge = edgeOf(posts[i]);
+      final after = positions.lastIndexWhere((entry) => entry.$1 == edge && entry.$2.dx < posts[i].dx);
+      final first = positions.indexWhere((entry) => entry.$1 == edge);
+      positions.insert(after >= 0 ? after + 1 : (first >= 0 ? first : positions.length), (edge, posts[i], 'automatisch'));
     }
+    final free = [for (final i in freeIndices) positions.indexWhere((entry) => (entry.$2 - posts[i]).distance < 1)];
     final fixed = [
       for (final post in fixedPosts)
         (
@@ -5129,9 +5132,10 @@ class _ModelGeometryPreviewPainter extends CustomPainter {
       free: free,
       positions: [
         for (final (edge, point, name) in positions)
-          ((edge: edge, xMm: point.dx, depthMm: edge == 'side' ? layout.depthMm - point.dy : null), name),
+          ((edge: edge, xMm: point.dx, depthMm: edge == 'side' ? layout.depthMm - point.dy : null), name, point),
       ],
       manual: geometryParams.any((param) => param.code.startsWith('POST_')),
+      paneMm: _paneMm,
     );
   }
 
@@ -5304,8 +5308,6 @@ class _ModelGeometryPreviewPainter extends CustomPainter {
     ];
     final result = List<Offset>.from(posts);
     final freeIndices = <int>[];
-    final boundaries = layout.moduleAreas.expand((area) => area.corners.map((point) => point.dx)).toSet();
-    final cutX = gutterCuts.map((point) => point.dx).toList()..sort();
     final rafters = _effectiveRafterX(layout);
     for (final edge in _freePerimeterSegments(layout)) {
       final start = edge[0];
@@ -5315,73 +5317,72 @@ class _ModelGeometryPreviewPainter extends CustomPainter {
       if ((end.dx - start.dx).abs() < 1) continue;
       final edgeKind = _pointOnEdge(Offset.lerp(start, end, 0.5)!, layout.front) ? 'front' : 'back';
       final placedCode = edgeKind == 'back' ? 'POST_BACK' : 'POST_FRONT';
-      final cuts = <double>{start.dx, end.dx,
-        ...boundaries.where((x) => x > math.min(start.dx, end.dx) + 1 && x < math.max(start.dx, end.dx) - 1),
-      }.toList()..sort();
       Offset at(double x) => Offset.lerp(start, end, (x - start.dx) / (end.dx - start.dx))!;
-      for (var segment = 0; segment < cuts.length - 1; segment++) {
-        final left = cuts[segment];
-        final right = cuts[segment + 1];
-        final indices = <int>[
-          for (var i = 0; i < posts.length; i++)
-            if (_pointOnPlanSegment(posts[i], at(left), at(right)) &&
-                !fixed.any((point) => (point - posts[i]).distance < 1)) i,
-        ];
-        if (indices.isEmpty) continue;
-        final occupied = [for (var i = 0; i < result.length; i++) if (!indices.contains(i)) result[i]];
-        // The gutter joints split the segment: each free post goes to the piece with the widest
-        // spacing, then the posts spread on each piece (the same in the GLB renderer).
-        final pieces = [left, ...cutX.where((x) => x > left + 1 && x < right - 1), right];
-        final counts = List.filled(pieces.length - 1, 0);
-        for (var n = 0; n < indices.length; n++) {
-          var best = 0;
-          for (var p = 1; p < counts.length; p++) {
-            if ((pieces[p + 1] - pieces[p]) / (counts[p] + 1) > (pieces[best + 1] - pieces[best]) / (counts[best] + 1)) best = p;
-          }
-          counts[best]++;
+      final indices = <int>[
+        for (var i = 0; i < posts.length; i++)
+          if (_pointOnPlanSegment(posts[i], start, end) && !fixed.any((point) => (point - posts[i]).distance < 1)) i,
+      ];
+      if (indices.isEmpty) continue;
+      final occupied = [for (var i = 0; i < result.length; i++) if (!indices.contains(i)) result[i]];
+      // The posts on the segment (gutter joints, corners, module joints; at their drawn centre) split it: each free
+      // post goes to the piece with the widest spacing, then the posts spread on each piece with equal gaps (the same
+      // in the GLB renderer).
+      final ends = [for (final point in occupied) if (_pointOnPlanSegment(point, start, end)) point];
+      final pieces = <double>{
+        for (final point in ends) _postCentre(layout, point, 110).dx,
+        for (final x in [math.min(start.dx, end.dx), math.max(start.dx, end.dx)])
+          if (!ends.any((point) => (point.dx - x).abs() < 1)) x,
+      }.toList()
+        ..sort();
+      final counts = List.filled(pieces.length - 1, 0);
+      for (var n = 0; n < indices.length; n++) {
+        var best = 0;
+        for (var p = 1; p < counts.length; p++) {
+          if ((pieces[p + 1] - pieces[p]) / (counts[p] + 1) > (pieces[best + 1] - pieces[best]) / (counts[best] + 1)) best = p;
         }
-        var next = 0;
-        for (var p = 0; p < counts.length; p++) {
-          final group = indices.sublist(next, next + counts[p]);
-          next += counts[p];
-          if (group.isEmpty) continue;
-          final xs = [for (final x in rafters) if (x >= pieces[p] && x <= pieces[p + 1]) x];
-          // A post may also stand midway between two beams (front and rear edge); the even spread then takes a beam
-          // only where one lies at the middle (the same in the GLB renderer).
-          xs
-            ..addAll([for (var i = 0; i + 1 < xs.length; i++) (xs[i] + xs[i + 1]) / 2])
-            ..sort();
-          final candidates = _uniquePoints([for (final x in xs) at(x)])
-              .where((point) => !occupied.any((other) => (other - point).distance < 1))
-              .toList()
-            ..sort((a, b) => a.dx.compareTo(b.dx));
-          // More requested posts than free crossings cannot be represented without
-          // changing the side/count. Preserve that pre-existing exceptional layout.
-          if (candidates.length < group.length) continue;
-          final selected = _evenlySpacedBeamIndices(
-            candidates.map((point) => point.dx).toList(), pieces[p], pieces[p + 1], group.length,
-          );
-          final placed = [
-            for (final param in geometryParams)
-              if (param.code == placedCode &&
-                  param.valueMm != null &&
-                  param.valueMm! >= pieces[p] - 0.5 &&
-                  param.valueMm! < pieces[p + 1] - 0.5)
-                candidates.indexWhere((point) => (point.dx - param.valueMm!).abs() < 1),
-          ]..sort();
-          final manual = placed.length == group.length && !placed.contains(-1) && placed.toSet().length == placed.length;
-          final picks = manual ? placed : selected;
-          for (var i = 0; i < group.length; i++) {
-            result[group[i]] = candidates[picks[i]];
-          }
-          freeIndices.addAll(group);
+        counts[best]++;
+      }
+      var next = 0;
+      for (var p = 0; p < counts.length; p++) {
+        final group = indices.sublist(next, next + counts[p]);
+        next += counts[p];
+        if (group.isEmpty) continue;
+        final step = (pieces[p + 1] - pieces[p]) / (group.length + 1);
+        var spread = [for (var k = 0; k < group.length; k++) at(pieces[p] + step * (k + 1))];
+        // By hand a post stands on a beam axis or midway between two beams. Placed posts replace the spread when
+        // they are exactly this piece's free posts on such positions (older quotes; see below).
+        final xs = [for (final x in rafters) if (x >= pieces[p] && x <= pieces[p + 1]) x];
+        xs
+          ..addAll([for (var i = 0; i + 1 < xs.length; i++) (xs[i] + xs[i + 1]) / 2])
+          ..sort();
+        final candidates = _uniquePoints([for (final x in xs) at(x)])
+            .where((point) => !occupied.any((other) => (other - point).distance < 1))
+            .toList()
+          ..sort((a, b) => a.dx.compareTo(b.dx));
+        final placed = [
+          for (final param in geometryParams)
+            if (param.code == placedCode &&
+                param.valueMm != null &&
+                param.valueMm! >= pieces[p] - 0.5 &&
+                param.valueMm! < pieces[p + 1] - 0.5)
+              candidates.indexWhere((point) => (point.dx - param.valueMm!).abs() < 1),
+        ]..sort();
+        if (placed.length == group.length && !placed.contains(-1) && placed.toSet().length == placed.length) {
+          spread = [for (final index in placed) candidates[index]];
         }
+        for (var i = 0; i < group.length; i++) {
+          result[group[i]] = spread[i];
+        }
+        freeIndices.addAll(group);
       }
     }
     // Free posts moved in "Rinnenstöße und Pfosten" to any edge (the same in the GLB renderer): a side post is
-    // POST_SIDE (x) followed by POST_SIDE_DEPTH (mm from the rear).
+    // POST_SIDE (x) followed by POST_SIDE_DEPTH (mm from the rear). Each one is either still at its automatic place
+    // or on a free position at least one pane from every other post.
     final positions = _freePostPositions(layout);
+    final automatic = [for (final i in freeIndices) result[i]];
     final placed = <Offset?>[];
+    final byHand = <bool>[];
     for (var i = 0; i < geometryParams.length; i++) {
       final param = geometryParams[i];
       final edge = const {'POST_FRONT': 'front', 'POST_BACK': 'back', 'POST_SIDE': 'side'}[param.code];
@@ -5389,25 +5390,45 @@ class _ModelGeometryPreviewPainter extends CustomPainter {
       final depth = edge == 'side' && i + 1 < geometryParams.length && geometryParams[i + 1].code == 'POST_SIDE_DEPTH'
           ? geometryParams[i + 1].valueMm
           : null;
-      placed.add(positions
-          .where((entry) =>
-              entry.$1 == edge &&
-              (entry.$2.dx - param.valueMm!).abs() < 1 &&
-              (edge != 'side' || (depth != null && (layout.depthMm - entry.$2.dy - depth).abs() < 1)))
-          .firstOrNull
-          ?.$2);
+      final kept = edge == 'side'
+          ? null
+          : automatic
+              .where((point) =>
+                  (point.dx - param.valueMm!).abs() < 1 && _pointOnEdge(point, edge == 'back' ? layout.back : layout.front))
+              .firstOrNull;
+      placed.add(kept ??
+          positions
+              .where((entry) =>
+                  entry.$1 == edge &&
+                  (entry.$2.dx - param.valueMm!).abs() < 1 &&
+                  (edge != 'side' || (depth != null && (layout.depthMm - entry.$2.dy - depth).abs() < 1)))
+              .firstOrNull
+              ?.$2);
+      byHand.add(kept == null);
     }
     final occupied = [for (var i = 0; i < result.length; i++) if (!freeIndices.contains(i)) result[i]];
+    bool spaced(int k) => [
+          ...occupied,
+          for (var m = 0; m < placed.length; m++)
+            if (m != k) placed[m]!,
+        ].every((other) => (other - placed[k]!).distance >= _paneMm);
     if (placed.isNotEmpty &&
         placed.length == freeIndices.length &&
         placed.every((point) => point != null && !occupied.any((other) => (other - point).distance < 1)) &&
-        _uniquePoints(placed.cast<Offset>()).length == placed.length) {
+        _uniquePoints(placed.cast<Offset>()).length == placed.length &&
+        [for (var k = 0; k < placed.length; k++) !byHand[k] || spaced(k)].every((ok) => ok)) {
       for (var i = 0; i < placed.length; i++) {
         result[freeIndices[i]] = placed[i]!;
       }
     }
     free?.addAll(freeIndices);
     return result;
+  }
+
+  // One glass pane (the narrowest module): a post placed by hand keeps it to the roof sides and the other posts.
+  double get _paneMm {
+    final widths = calculatedModules.map((module) => module.glassWidthMm);
+    return widths.isEmpty ? 1 : math.max(1, widths.reduce(math.min)).toDouble();
   }
 
   // Positions a free post may take in "Rinnenstöße und Pfosten" (edge, point, name): beam axes and bay centres on
@@ -5453,43 +5474,11 @@ class _ModelGeometryPreviewPainter extends CustomPainter {
         ..sort();
       final kind = _pointOnEdge(Offset.lerp(start, end, 0.5)!, layout.front) ? 'front' : 'back';
       for (final x in xs) {
+        if (x < _paneMm || x > layout.widthMm - _paneMm) continue; // at least one pane from the roof sides
         add(kind, Offset.lerp(start, end, (x - start.dx) / (end.dx - start.dx))!, '');
       }
     }
     return positions;
-  }
-
-  // Minimum total squared distance to i/(count+1), with distinct ordered beams.
-  // Solving the group avoids the midpoint-first bias of repeated gap splitting.
-  List<int> _evenlySpacedBeamIndices(List<double> beams, double left, double right, int count) {
-    final cost = List.generate(count + 1, (_) => List.filled(beams.length + 1, double.infinity));
-    final take = List.generate(count + 1, (_) => List.filled(beams.length + 1, false));
-    for (var j = 0; j <= beams.length; j++) {
-      cost[0][j] = 0;
-    }
-    for (var i = 1; i <= count; i++) {
-      final target = left + (right - left) * i / (count + 1);
-      for (var j = 1; j <= beams.length; j++) {
-        final distance = beams[j - 1] - target;
-        final selected = cost[i - 1][j - 1] + distance * distance;
-        cost[i][j] = cost[i][j - 1];
-        if (selected < cost[i][j] - 1e-6) {
-          cost[i][j] = selected;
-          take[i][j] = true;
-        }
-      }
-    }
-    final result = <int>[];
-    var i = count;
-    var j = beams.length;
-    while (i > 0 && j > 0) {
-      if (take[i][j]) {
-        result.add(j - 1);
-        i--;
-      }
-      j--;
-    }
-    return result.reversed.toList();
   }
 
   List<int> _preferredPostModuleIndices() {
