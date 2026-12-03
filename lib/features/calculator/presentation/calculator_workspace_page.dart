@@ -1884,6 +1884,7 @@ class _StepCard extends ConsumerWidget {
               calculatedModules: previewData.roofCalculation.modules,
               wallMounted: current.wallMounted,
               postCount: previewData.postCount,
+              roofParameters: selectedTemplate?.roofParameters ?? const {},
             );
           },
           onPostsDialogClosed: onPostsDialogClosed,
@@ -3146,7 +3147,22 @@ class _DimensionsStepState extends State<_DimensionsStep> {
     _sync(_angle, _effectiveAngle(widget.draft));
     _angleErrorText = _angleValidationMessage(_angle.text);
     _syncModelDrivenState();
+    // A newly appearing depth cut of the profiles switches the Statikträger on; switching it off
+    // afterwards is kept (the server then warns with static_beam_required).
+    if (!widget.draft.addStaticBeamAssembly
+        && !_hasProfileCut(oldWidget)
+        && _hasProfileCut(widget)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.notifier.setAddStaticBeamAssembly(true);
+      });
+    }
   }
+
+  static bool _hasProfileCut(_DimensionsStep step) => calculateRoofGeometryForDraft(
+        draft: step.draft,
+        template: step.selectedTemplate,
+        model: step.selectedRoofModel,
+      ).modules.any((module) => module.profileCutPositionsMm.isNotEmpty);
 
   void _sync(TextEditingController controller, int? value) {
     final text = value?.toString() ?? '';

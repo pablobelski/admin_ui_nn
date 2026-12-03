@@ -146,6 +146,7 @@ GeometryPreviewPostPlan geometryPreviewPostPlan({
   required List<RoofModuleCalculation> calculatedModules,
   required bool wallMounted,
   required int postCount,
+  Map<String, dynamic> roofParameters = const {},
 }) =>
     _ModelGeometryPreviewPainter(
       modelCode: modelCode,
@@ -176,6 +177,7 @@ GeometryPreviewPostPlan geometryPreviewPostPlan({
       hasMarkise: false,
       sideInfoBottomReserve: 0,
       alignRoofTop: false,
+      roofParameters: roofParameters,
     )._postPlan();
 
 // Joints (cut points) of the continuous gutter: running sum of its enabled pieces, left to right, in mm from
@@ -2815,6 +2817,11 @@ class _ModelGeometryPreviewPainter extends CustomPainter {
     _drawPostsForEdge(canvas, s, layout, layout.front, k);
 
     _drawRoofEdge(canvas, s, layout.back, layout.heightMm, k);
+    // Statikträger at the first profile cut across the whole width (as in the GLB), under the rafters.
+    final staticDy = _staticBeamDy(layout);
+    if (staticDy != null) {
+      _drawBeam(canvas, s(0, staticDy, layout.heightMm), s(layout.widthMm, staticDy, layout.heightMm), k);
+    }
     _drawRafters(canvas, s, layout, k);
     _drawRoofSideEdges(canvas, s, layout, k);
     _drawManufacturingSplits(canvas, s, layout);
@@ -4735,6 +4742,14 @@ class _ModelGeometryPreviewPainter extends CustomPainter {
           : roofZ(v) - (v > d - 2 * gutterD ? gutterH : beamH);
       part(Rect.fromLTRB(sx(v - postW / 2), zy(top), sx(v - postW / 2) + _max(2, postW * k), ground), profileColor);
     }
+    // Statikträger under the profile cut: section 117 x 189 under the beams (as the GLB renderer), over its posts.
+    final staticDy = _staticBeamDy(layout);
+    if (staticDy != null) {
+      final v = d - staticDy;
+      final top = roofZ(v) - beamDrop;
+      part(Rect.fromLTRB(sx(v - 58.5), zy(top), sx(v + 58.5), zy(top - 189)), profileColor);
+      label('Statikträger', Offset(sx(v + 58.5) + 4 * u, zy(top - 94.5)), hAlign: 0, isBold: false);
+    }
     canvas.drawLine(Offset(x2 + sideLeftW - 6 * u, ground), Offset(sx(sideD) + 10 * u, ground), groundPaint);
     final rearDimX = x2 + sideLeftW - 10 * u;
     // Höhe UKW from the lower edge of the wall profile, Höhe UKR from the lower edge of the gutter, depth from the
@@ -4835,7 +4850,19 @@ class _ModelGeometryPreviewPainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = _max(3, 2 * profileT * k),
     );
+    // Statikträger under the glass: hidden edges, dashed.
+    if (staticDy != null) {
+      final hidden = Paint()
+        ..color = lineColor
+        ..strokeWidth = 0.9;
+      for (final edge in [staticDy - 58.5, staticDy + 58.5]) {
+        _drawDashedLine(canvas, pp(0, edge), pp(w, edge), hidden, dashLength: 4 * u, gapLength: 2.5 * u);
+      }
+    }
     canvas.restore();
+    if (staticDy != null) {
+      label('Statikträger', pp(0, staticDy + 58.5) + Offset(6 * u, -6 * u), hAlign: 0, isBold: false);
+    }
     if (real) {
       // Gutter from its rear lip (postFront behind the depth line) to its front, overhanging the footprint.
       final gutterW = postFront + gutterOverhang;
@@ -5098,6 +5125,7 @@ class _ModelGeometryPreviewPainter extends CustomPainter {
         _pointOnEdge(point, layout.front) ? 'front' : (_pointOnEdge(point, layout.back) ? 'back' : 'side');
     bool near(List<Offset> points, Offset point) => points.any((entry) => (entry - point).distance < 1);
     final cuts = _gutterCutPostPoints(layout);
+    final staticJoints = _staticJointPostPoints(layout);
     final corners = _canonicalPostPoints(layout);
     final joints = [
       ..._structuralPriorityPostPoints(layout),
@@ -5121,7 +5149,11 @@ class _ModelGeometryPreviewPainter extends CustomPainter {
     final fixed = [
       for (final post in fixedPosts)
         (
-          near(cuts, post) ? 'Rinnenstoß' : (near(corners, post) ? 'Ecke' : (near(joints, post) ? 'Modulstoß' : 'Stütze')),
+          near(cuts, post)
+              ? 'Rinnenstoß'
+              : (near(staticJoints, post)
+                  ? 'Statikträgerstoß'
+                  : (near(corners, post) ? 'Ecke' : (near(joints, post) ? 'Modulstoß' : 'Stütze'))),
           edgeOf(post),
           post.dx,
         ),
@@ -5228,6 +5260,7 @@ class _ModelGeometryPreviewPainter extends CustomPainter {
       if (candidate != null) append([candidate], postCount);
     }
     append(_gutterCutPostPoints(layout), postCount);
+    append(_staticJointPostPoints(layout), postCount);
 
     // Structural points are stronger than the old front-edge preference:
     // eligible module-area intersections first, then profile-cut endpoints.
@@ -5436,18 +5469,7 @@ class _ModelGeometryPreviewPainter extends CustomPainter {
   List<(String, Offset, String)> _freePostPositions(_RoofLayout layout) {
     final rafters = _effectiveRafterX(layout);
     final structural = _structuralPriorityPostPoints(layout);
-    // The Statikträger lies at the first profile cut from the rear, as static_z in the GLB renderer; none = no side.
-    double? staticDy;
-    if (geometryParams.any((param) => param.code == 'STATIC_BEAM')) {
-      for (final area in layout.moduleAreas) {
-        final calculation = _calculatedModuleFor(area.index);
-        if (area.corners.length != 4 || calculation == null || calculation.depthMm <= 0) continue;
-        for (final cutMm in calculation.profileCutPositionsMm) {
-          final dy = Offset.lerp(area.corners[0], area.corners[3], 1 - cutMm / calculation.depthMm)!.dy;
-          if (staticDy == null || dy > staticDy) staticDy = dy;
-        }
-      }
-    }
+    final staticDy = _staticBeamDy(layout);
     final positions = <(String, Offset, String)>[];
     void add(String edge, Offset point, String name) {
       if (!positions.any((entry) => (entry.$2 - point).distance < 1)) positions.add((edge, point, name));
@@ -5557,6 +5579,31 @@ class _ModelGeometryPreviewPainter extends CustomPainter {
         .toList(growable: false);
     if (perimeter.isEmpty) return null;
     return _orderPerimeterPostCandidates(layout, perimeter, occupied).first;
+  }
+
+  // The Statikträger lies at the first profile cut from the rear, as static_z in the GLB renderer; none = no side.
+  double? _staticBeamDy(_RoofLayout layout) {
+    if (!geometryParams.any((param) => param.code == 'STATIC_BEAM')) return null;
+    double? staticDy;
+    for (final area in layout.moduleAreas) {
+      final calculation = _calculatedModuleFor(area.index);
+      if (area.corners.length != 4 || calculation == null || calculation.depthMm <= 0) continue;
+      for (final cutMm in calculation.profileCutPositionsMm) {
+        final dy = Offset.lerp(area.corners[0], area.corners[3], 1 - cutMm / calculation.depthMm)!.dy;
+        if (staticDy == null || dy > staticDy) staticDy = dy;
+      }
+    }
+    return staticDy;
+  }
+
+  // A post under the joint of the Statikträger: two equal pieces above the profile split threshold (as the server's
+  // staticBeamJointPostCount and the GLB renderer's static_joints).
+  List<Offset> _staticJointPostPoints(_RoofLayout layout) {
+    final dy = _staticBeamDy(layout);
+    if (dy == null || layout.widthMm <= _roofParam('profileSplitThresholdMm', 'profile_split_threshold_mm', 7080)) {
+      return const [];
+    }
+    return [Offset(layout.widthMm / 2, dy)];
   }
 
   List<Offset> _structuralPriorityPostPoints(_RoofLayout layout) {
