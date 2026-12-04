@@ -634,7 +634,7 @@ class _ModelGeometryPreviewState extends ConsumerState<ModelGeometryPreview> {
   StreamSubscription<JobUpdate>? _jobUpdates;
   // Server roof isometry of widget.serverRoofCalculation; the previous picture stays until the new one arrives.
   ui.Image? _serverRoofImage;
-  String? _serverRoofPosts; // the "Rinnenstöße und Pfosten" posts _serverRoofImage shows
+  String? _serverRoofPosts; // the "Rinnenstöße und Pfosten" posts and joints _serverRoofImage shows
   bool _serverRoofPending = false; // requested, not answered yet
   String? _serverRoofKey;
   Timer? _serverRoofTimer;
@@ -670,14 +670,19 @@ class _ModelGeometryPreviewState extends ConsumerState<ModelGeometryPreview> {
       _serverRoofPending = false;
       return;
     }
-    // With the posts now in the draft: they change no price, so the picture follows each move without a calculation.
+    // With the posts and the Rinne joints now in the draft: the picture follows each change in "Rinnenstöße und
+    // Pfosten" without a calculation (joints only when the draft has gutter pieces, else those of the result).
     final sourceInput = source['input'];
     final calculation = sourceInput is Map && sourceInput['roof'] is Map
         ? {
             ...source,
             'input': {
               ...sourceInput,
-              'roof': {...sourceInput['roof'] as Map, 'post_positions': geometryPreviewPostPositions(widget.geometryParams)},
+              'roof': {
+                ...sourceInput['roof'] as Map,
+                'post_positions': geometryPreviewPostPositions(widget.geometryParams),
+                if (_draftGutterCuts(widget.modules) case final cuts?) 'gutter_cut_positions_mm': cuts,
+              },
             },
           }
         : source;
@@ -713,16 +718,16 @@ class _ModelGeometryPreviewState extends ConsumerState<ModelGeometryPreview> {
       if (image == null) return;
       _serverRoofImage = image;
       final input = calculation['input'];
-      _serverRoofPosts = geometryPreviewPostsKey(
-        geometryPreviewPostParams(input is Map && input['roof'] is Map ? input['roof']['post_positions'] : null),
-      );
+      final roof = input is Map && input['roof'] is Map ? input['roof'] as Map : null;
+      _serverRoofPosts = '${geometryPreviewPostsKey(geometryPreviewPostParams(roof?['post_positions']))}|'
+          '${(roof?['gutter_cut_positions_mm'] as List?)?.join(',') ?? ''}';
     });
   }
 
-  // The server picture only while it shows the posts now in the draft; after a move the frame stays empty until the
-  // picture for them arrives (_buildRoofCanvas). Only if that request fails, the roof is drawn here.
+  // The server picture only while it shows the posts and joints now in the draft; after a move the frame stays empty
+  // until the picture for them arrives (_buildRoofCanvas). Only if that request fails, the roof is drawn here.
   ui.Image? get _serverRoof =>
-      _serverRoofPosts == geometryPreviewPostsKey(widget.geometryParams) ? _serverRoofImage : null;
+      _serverRoofPosts == _postsAndCutsKey(widget.geometryParams, widget.modules) ? _serverRoofImage : null;
 
   @override
   void didUpdateWidget(covariant ModelGeometryPreview oldWidget) {
@@ -734,7 +739,8 @@ class _ModelGeometryPreviewState extends ConsumerState<ModelGeometryPreview> {
       _staticBeamInstructionImageFuture = _loadStaticBeamInstructionImage();
     }
     if (!identical(oldWidget.serverRoofCalculation, widget.serverRoofCalculation) ||
-        geometryPreviewPostsKey(oldWidget.geometryParams) != geometryPreviewPostsKey(widget.geometryParams)) {
+        _postsAndCutsKey(oldWidget.geometryParams, oldWidget.modules) !=
+            _postsAndCutsKey(widget.geometryParams, widget.modules)) {
       _scheduleServerRoof();
     }
     if (oldWidget.glbStatusKey != widget.glbStatusKey) {
@@ -2332,6 +2338,15 @@ List<Map<String, Object?>> geometryPreviewPostPositions(List<RoofGeometryParam> 
 /// The posts of [params] as a comparable text (same posts = same text).
 String geometryPreviewPostsKey(List<RoofGeometryParam> params) =>
     [for (final param in params) if (param.code.startsWith('POST_')) '${param.code}=${param.valueMm}'].join(',');
+
+// Rinne joints of the draft for the server picture; null without gutter pieces (then the result's joints apply).
+List<double>? _draftGutterCuts(List<CalculatorSetContentTab> modules) =>
+    modules.any((module) => geometryPreviewGutterPieces(module).isNotEmpty)
+        ? geometryPreviewGutterCutPositionsMm(modules)
+        : null;
+
+String _postsAndCutsKey(List<RoofGeometryParam> params, List<CalculatorSetContentTab> modules) =>
+    '${geometryPreviewPostsKey(params)}|${_draftGutterCuts(modules)?.join(',') ?? ''}';
 
 class RoofGeometryParam {
   const RoofGeometryParam(this.code, this.valueMm);
