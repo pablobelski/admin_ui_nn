@@ -138,7 +138,9 @@ class AuthSessionNotifier extends Notifier<AuthSessionState> {
     required String email,
     required String password,
   }) async {
-    state = const AuthSessionState.loading();
+    // Not loading(): the app would swap the login page for the splash screen and lose the form, which the browser
+    // needs to offer saving the password. The login page shows its own progress.
+    state = const AuthSessionState.signedOut();
     try {
       final repository = ref.read(authRepositoryProvider);
       final response = await repository.login(email: email, password: password);

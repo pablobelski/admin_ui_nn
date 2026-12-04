@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_session.dart';
@@ -17,6 +18,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   bool _obscureText = true;
+  bool _submitting = false;
 
   @override
   void dispose() {
@@ -40,83 +42,88 @@ class _LoginPageState extends ConsumerState<LoginPage> {
               padding: const EdgeInsets.all(24),
               child: Form(
                 key: _formKey,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      'Configurator Admin',
-                      style: Theme.of(context).textTheme.headlineSmall,
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'Sign in to the administration workspace for catalogs, prices, templates, and rules.',
-                      style: Theme.of(context).textTheme.bodyMedium,
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 24),
-                    TextFormField(
-                      controller: _emailController,
-                      autofocus: true,
-                      keyboardType: TextInputType.emailAddress,
-                      textInputAction: TextInputAction.next,
-                      decoration: const InputDecoration(
-                        labelText: 'Email',
-                        prefixIcon: Icon(Icons.alternate_email),
+                // Browser password manager: the fields form one autofill form (username / current-password), the
+                // browser fills it next time and offers saving after a successful sign-in (_submit).
+                child: AutofillGroup(
+                  onDisposeAction: AutofillContextAction.cancel,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        'Configurator Admin',
+                        style: Theme.of(context).textTheme.headlineSmall,
+                        textAlign: TextAlign.center,
                       ),
-                      validator: (value) {
-                        if (value == null || value.trim().isEmpty) {
-                          return 'Enter your email address';
-                        }
-                        return null;
-                      },
-                    ),
-                    const SizedBox(height: 16),
-                    TextFormField(
-                      controller: _passwordController,
-                      obscureText: _obscureText,
-                      textInputAction: TextInputAction.done,
-                      onFieldSubmitted: (_) => _submit(authNotifier, authState),
-                      decoration: InputDecoration(
-                        labelText: 'Password',
-                        prefixIcon: const Icon(Icons.lock_outline),
-                        suffixIcon: IconButton(
-                          onPressed: () => setState(() => _obscureText = !_obscureText),
-                          icon: Icon(
-                            _obscureText ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                      const SizedBox(height: 8),
+                      Text(
+                        'Sign in to the administration workspace for catalogs, prices, templates, and rules.',
+                        style: Theme.of(context).textTheme.bodyMedium,
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 24),
+                      TextFormField(
+                        controller: _emailController,
+                        autofocus: true,
+                        keyboardType: TextInputType.emailAddress,
+                        textInputAction: TextInputAction.next,
+                        autofillHints: const [AutofillHints.username],
+                        decoration: const InputDecoration(
+                          labelText: 'Email',
+                          prefixIcon: Icon(Icons.alternate_email),
+                        ),
+                        validator: (value) {
+                          if (value == null || value.trim().isEmpty) {
+                            return 'Enter your email address';
+                          }
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 16),
+                      TextFormField(
+                        controller: _passwordController,
+                        obscureText: _obscureText,
+                        textInputAction: TextInputAction.done,
+                        autofillHints: const [AutofillHints.password],
+                        onFieldSubmitted: (_) => _submit(authNotifier),
+                        decoration: InputDecoration(
+                          labelText: 'Password',
+                          prefixIcon: const Icon(Icons.lock_outline),
+                          suffixIcon: IconButton(
+                            onPressed: () => setState(() => _obscureText = !_obscureText),
+                            icon: Icon(
+                              _obscureText ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                            ),
                           ),
                         ),
+                        validator: (value) {
+                          if (value == null || value.isEmpty) {
+                            return 'Enter your password';
+                          }
+                          return null;
+                        },
                       ),
-                      validator: (value) {
-                        if (value == null || value.isEmpty) {
-                          return 'Enter your password';
-                        }
-                        return null;
-                      },
-                    ),
-                    if (authState.errorMessage != null) ...[
-                      const SizedBox(height: 16),
-                      Text(
-                        authState.errorMessage!,
-                        style: TextStyle(color: Theme.of(context).colorScheme.error),
+                      if (authState.errorMessage != null) ...[
+                        const SizedBox(height: 16),
+                        Text(
+                          authState.errorMessage!,
+                          style: TextStyle(color: Theme.of(context).colorScheme.error),
+                        ),
+                      ],
+                      const SizedBox(height: 24),
+                      FilledButton.icon(
+                        onPressed: _submitting ? null : () => _submit(authNotifier),
+                        icon: _submitting
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.login_rounded),
+                        label: const Text('Sign in'),
                       ),
                     ],
-                    const SizedBox(height: 24),
-                    FilledButton.icon(
-                      onPressed: authState.isLoading
-                          ? null
-                          : () => _submit(authNotifier, authState),
-                      icon: authState.isLoading
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.login_rounded),
-                      label: const Text('Sign in'),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -126,15 +133,16 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     );
   }
 
-  Future<void> _submit(
-    AuthSessionNotifier authNotifier,
-    AuthSessionState authState,
-  ) async {
-    if (authState.isLoading || !_formKey.currentState!.validate()) return;
-    await authNotifier.signIn(
+  Future<void> _submit(AuthSessionNotifier authNotifier) async {
+    if (_submitting || !_formKey.currentState!.validate()) return;
+    setState(() => _submitting = true);
+    final signedIn = await authNotifier.signIn(
       email: _emailController.text.trim(),
       password: _passwordController.text,
     );
+    // Only a successful sign-in hands the form to the browser's password manager (save / update prompt).
+    if (signedIn) TextInput.finishAutofillContext();
+    if (mounted) setState(() => _submitting = false);
   }
 }
 

@@ -387,8 +387,9 @@ class CalculatorDraftNotifier extends Notifier<CalculatorDraft> {
     state = state.copyWith(markiseSelections: next);
   }
 
+  // Off = switched off by hand (the automatic paths only switch it on).
   void setAddStaticBeamAssembly(bool value) =>
-      state = state.copyWith(addStaticBeamAssembly: value);
+      state = state.copyWith(addStaticBeamAssembly: value, staticBeamAssemblyDeclined: !value);
 
   void setStaticBeamPositionCode(String? value) {
     final normalized = value?.trim();

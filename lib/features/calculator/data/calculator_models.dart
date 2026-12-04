@@ -1501,6 +1501,7 @@ class CalculatorDraft {
     this.markiseExcludeFromPrice = false,
     this.markiseSelections = const [],
     this.addStaticBeamAssembly = false,
+    this.staticBeamAssemblyDeclined = false,
     this.staticBeamPositionCode = 'front_overhang',
     this.staticBeamLengthCalculationMethod = 'legacy_rounded',
     this.maxGlassFieldWidthMm,
@@ -1667,6 +1668,7 @@ class CalculatorDraft {
       addStaticBeamAssembly: (roof['add_static_beam_assembly'] ?? roof['addStaticBeamAssembly']) is bool
           ? (roof['add_static_beam_assembly'] ?? roof['addStaticBeamAssembly']) as bool
           : false,
+      staticBeamAssemblyDeclined: roof['static_beam_assembly_declined'] == true,
       staticBeamPositionCode: staticBeamPositionCode,
       staticBeamLengthCalculationMethod: _staticBeamLengthCalculationMethod(
         roof['static_beam_length_calculation_method'] ??
@@ -1737,6 +1739,8 @@ class CalculatorDraft {
   final bool markiseExcludeFromPrice;
   final List<CalculatorMarkiseSelection> markiseSelections;
   final bool addStaticBeamAssembly;
+  // Switched off by hand: the server then keeps it off at a profile cut (warning only).
+  final bool staticBeamAssemblyDeclined;
   final String staticBeamPositionCode;
   final String staticBeamLengthCalculationMethod;
   final int? maxGlassFieldWidthMm;
@@ -1795,6 +1799,7 @@ class CalculatorDraft {
     bool? markiseExcludeFromPrice,
     List<CalculatorMarkiseSelection>? markiseSelections,
     bool? addStaticBeamAssembly,
+    bool? staticBeamAssemblyDeclined,
     String? staticBeamPositionCode,
     String? staticBeamLengthCalculationMethod,
     int? maxGlassFieldWidthMm,
@@ -1861,6 +1866,8 @@ class CalculatorDraft {
       markiseSelections: markiseSelections ?? this.markiseSelections,
       addStaticBeamAssembly:
           addStaticBeamAssembly ?? this.addStaticBeamAssembly,
+      staticBeamAssemblyDeclined:
+          staticBeamAssemblyDeclined ?? this.staticBeamAssemblyDeclined,
       staticBeamPositionCode:
           staticBeamPositionCode ?? this.staticBeamPositionCode,
       staticBeamLengthCalculationMethod: staticBeamLengthCalculationMethod ??
@@ -1982,6 +1989,7 @@ class CalculatorDraft {
             {'edge': position.edge, 'x_mm': position.xMm, if (position.depthMm != null) 'depth_mm': position.depthMm},
         ],
       'add_static_beam_assembly': addStaticBeamAssembly,
+      if (staticBeamAssemblyDeclined) 'static_beam_assembly_declined': true,
       'static_beam_position_code': staticBeamPositionCode,
       'static_beam_length_calculation_method':
           staticBeamLengthCalculationMethod,

@@ -640,6 +640,11 @@ class _CalculatorWorkspacePageState extends ConsumerState<CalculatorWorkspacePag
           ref.read(calculatorDraftProvider.notifier).setCompletionWeek(completionWeek);
         }
       }
+      // The server switches the Statikträger on at a profile cut (not switched off by hand): the switch follows.
+      final rawRoof = rawInput is Map ? rawInput['roof'] : null;
+      if (rawRoof is Map && rawRoof['add_static_beam_assembly'] == true && !draft.addStaticBeamAssembly) {
+        ref.read(calculatorDraftProvider.notifier).setAddStaticBeamAssembly(true);
+      }
       final rawSetContents = result.raw['setContents'] ?? result.raw['set_contents'];
       if (rawSetContents is List &&
           (draft.setContents.isNotEmpty || result.setContents.isNotEmpty)) {
