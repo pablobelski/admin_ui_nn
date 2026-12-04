@@ -372,6 +372,132 @@ class TemplateGeometryPreview extends StatelessWidget {
   );
 }
 
+/// "VSG-Glas Klar 8 mm", "VSG 8 mm 44.2 Klar 6000 x 3210" -> "VSG 8 mm klar": glass kind from the article name
+/// (the catalog has no separate glass kind field) without sheet size, PVB build-up, "Glas" and with the finish last.
+String einzelteileGlassLabel(String name) {
+  var text = name
+      .replaceAll(RegExp(r',.*$'), '')
+      .replaceAll(RegExp(r'\(.*?\)'), '')
+      .replaceAll(RegExp(r'\d+\s*x\s*\d+(\s*x\s*\d+)?'), '')
+      .replaceAll(RegExp(r'-?\bGlas\b'), '');
+  if (RegExp(r'\d+ mm').hasMatch(text)) text = text.replaceAll(RegExp(r'\b\d+\.\d\b'), '');
+  final finish = RegExp(r'\b(Klar|Matt|Satiniert|Dunkelgrau|Darkgrey|Dark Gray|Grau|Opal)\b', caseSensitive: false)
+      .firstMatch(text);
+  if (finish != null) text = '${text.replaceRange(finish.start, finish.end, '')} ${finish[0]!.toLowerCase()}';
+  return text.replaceAll(RegExp(r'\s+'), ' ').trim();
+}
+
+/// Right side of the Einzelteile preview frame (calculator and saved quote): Werk, what the order contains and
+/// which works it needs, as chips with symbols. Only signals presence, no counts.
+class EinzelteilePreviewDetails extends StatelessWidget {
+  const EinzelteilePreviewDetails({super.key, required this.draft, required this.contextData, this.colorFor});
+
+  final CalculatorDraft draft;
+  final CalculatorContext? contextData;
+  final Color? Function(String colorCode)? colorFor;
+
+  // Handling base code (and the service "Glas Schräg") -> work chip, in display order.
+  static const _works = <String, (String, IconData)>{
+    'PZSO': ('Zuschnitt', Icons.content_cut),
+    'GZO': ('Glaszuschnitt', Icons.content_cut),
+    'SRGH': ('Schrägschnitt', Icons.content_cut),
+    '6152': ('Schrägschnitt', Icons.content_cut),
+    '6060': ('Bohrung', Icons.adjust),
+    '6195': ('Fräsung', Icons.precision_manufacturing_outlined),
+    '6059': ('Kantenpolitur', Icons.auto_fix_high_outlined),
+  };
+  static final _lighting = RegExp(r'\bLED|Leucht');
+
+  @override
+  Widget build(BuildContext context) {
+    final types = <String>{};
+    final glass = <String>{};
+    final works = <String>{};
+    var lighting = false;
+    var hasCoating = false;
+    String? coatingColor;
+    for (final option in draft.options) {
+      final item = contextData?.optionCatalogItems.where((entry) => entry.id == option.catalogItemId).firstOrNull;
+      if (item != null) {
+        if (_lighting.hasMatch(item.name)) {
+          lighting = true;
+        } else if (item.itemTypeCode == 'glass') {
+          glass.add(einzelteileGlassLabel(item.name));
+        } else {
+          types.add(item.itemTypeCode);
+          if (item.itemTypeCode == 'service') {
+            final work = _works[item.baseCode.trim()];
+            if (work != null) works.add(work.$1);
+          }
+        }
+      }
+      final definitions = contextData?.additionalHandlingByParentItemId[option.catalogItemId]
+          ?? const <CalculatorAdditionalHandlingOption>[];
+      for (final handling in option.additionalHandlings) {
+        final definition = definitions.where((entry) => entry.catalogItemId == handling.catalogItemId).firstOrNull;
+        if (definition == null) continue;
+        if (definition.isCoating) {
+          hasCoating = true;
+          if (coatingColor == null && handling.colorCode?.trim().isNotEmpty == true) {
+            coatingColor = handling.colorCode!.trim();
+          }
+          continue;
+        }
+        final work = _works[definition.baseCode?.trim().toUpperCase()];
+        if (work != null) works.add(work.$1);
+      }
+    }
+
+    final theme = Theme.of(context);
+    Widget chip(String label, IconData icon, {Color? backgroundColor}) {
+      final foreground = backgroundColor == null ? null
+          : ThemeData.estimateBrightnessForColor(backgroundColor) == Brightness.dark ? Colors.white : Colors.black;
+      return Chip(
+        avatar: Icon(icon, size: 16, color: foreground),
+        label: Text(label, overflow: TextOverflow.ellipsis,
+            style: foreground == null ? null : TextStyle(color: foreground)),
+        backgroundColor: backgroundColor,
+        visualDensity: VisualDensity.compact,
+        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      );
+    }
+    Widget group(String title, List<Widget> chips) => Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(title, style: theme.textTheme.labelSmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant, letterSpacing: 0.4)),
+        const SizedBox(height: 4),
+        Wrap(spacing: 6, runSpacing: 6, children: chips),
+      ]),
+    );
+
+    final material = [
+      if (types.contains('profile')) chip('Profile', Icons.view_column_outlined),
+      for (final label in glass) chip(label, Icons.window_outlined),
+      if (types.contains('polycarbonate')) chip('Stegplatten', Icons.view_stream_outlined),
+      if (types.contains('set')) chip('Set', Icons.widgets_outlined),
+      if (types.contains('accessory')) chip('Zubehör', Icons.inventory_2_outlined),
+      if (lighting) chip('LED-Beleuchtung', Icons.lightbulb_outline),
+    ];
+    final shownWorks = <String>{};
+    final bearbeitung = [
+      for (final work in _works.values)
+        if (works.contains(work.$1) && shownWorks.add(work.$1)) chip(work.$1, work.$2),
+      if (hasCoating) chip(coatingColor == null ? 'Sonderfarbe' : 'Sonderfarbe · $coatingColor',
+          Icons.format_paint_outlined, backgroundColor: coatingColor == null ? null : colorFor?.call(coatingColor)),
+    ];
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      group('WERK', [
+        chip(draft.werk.isEmpty ? '—' : draft.werk, Icons.factory_outlined),
+        if (draft.reclamation) chip('Reklamation', Icons.report_problem_outlined,
+            backgroundColor: const Color(0xFFF3DADA)),
+      ]),
+      if (material.isNotEmpty) group('MATERIAL', material),
+      if (bearbeitung.isNotEmpty) group('BEARBEITUNG', bearbeitung),
+    ]);
+  }
+}
+
 /// Content of the preview frame; the calculator's initial value comes from the
 /// system setting geometry_preview.calculator.default_view.
 enum GeometryPreviewView {

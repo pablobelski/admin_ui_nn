@@ -2727,46 +2727,13 @@ class _EinzelteilePreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final selected = <CalculatorAdditionalHandlingOption>[];
-    for (final option in draft.options) {
-      final definitions = contextData.additionalHandlingByParentItemId[option.catalogItemId]
-          ?? const <CalculatorAdditionalHandlingOption>[];
-      for (final handling in option.additionalHandlings) {
-        for (final definition in definitions) {
-          if (definition.catalogItemId == handling.catalogItemId) selected.add(definition);
-        }
-      }
-    }
-    final hasCutting = selected.any((entry) => entry.isCutting);
-    final hasCoating = selected.any((entry) => entry.isCoating);
-    String? coatingColor;
-    if (hasCoating) {
-      for (final option in draft.options) {
-        for (final handling in option.additionalHandlings) {
-          if (handling.colorCode?.trim().isNotEmpty == true &&
-              selected.any((entry) => entry.isCoating && entry.catalogItemId == handling.catalogItemId)) {
-            coatingColor = handling.colorCode!.trim();
-            break;
-          }
-        }
-        if (coatingColor != null) break;
-      }
-    }
-    final color = _colorPreviewDataFor(contextData, coatingColor);
     return _ScrollableResultCard(child: TemplateGeometryPreview(
       title: template?.name ?? 'Einzelteile',
       mediaRepository: mediaRepository,
       mediaFileId: template?.geometryPreviewImageEnabled == true
           ? template?.geometryPreviewMediaFileId : null,
-      details: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        _InfoChip(label: '', value: draft.werk.isEmpty ? '—' : draft.werk, showLabel: false),
-        if (hasCutting) const _InfoChip(label: '', value: 'Zuschnitt', showLabel: false),
-        if (hasCoating) _InfoChip(label: '', value: coatingColor?.isNotEmpty == true
-            ? 'Sonderfarbe · $coatingColor' : 'Sonderfarbe', showLabel: false,
-            backgroundColor: color?.color),
-        if (draft.reclamation) const _InfoChip(label: '', value: 'Reklamation', showLabel: false,
-            backgroundColor: Color(0xFFF3DADA)),
-      ]),
+      details: EinzelteilePreviewDetails(draft: draft, contextData: contextData,
+          colorFor: (code) => _colorPreviewDataFor(contextData, code)?.color),
     ));
   }
 }
@@ -9251,24 +9218,17 @@ class _BomSummaryTrailing extends StatelessWidget {
 }
 
 class _InfoChip extends StatelessWidget {
-  const _InfoChip({required this.label, required this.value, this.onTap,
-    this.showLabel = true, this.backgroundColor});
+  const _InfoChip({required this.label, required this.value, this.onTap});
 
   final String label;
   final String value;
   final VoidCallback? onTap;
-  final bool showLabel;
-  final Color? backgroundColor;
 
   @override
   Widget build(BuildContext context) {
     final chip = Chip(
       avatar: onTap == null ? null : const Icon(Icons.open_in_new, size: 15),
-      label: Text(showLabel ? '$label: $value' : value, overflow: TextOverflow.ellipsis,
-        style: backgroundColor == null ? null : TextStyle(
-          color: ThemeData.estimateBrightnessForColor(backgroundColor!) == Brightness.dark
-              ? Colors.white : Colors.black)),
-      backgroundColor: backgroundColor,
+      label: Text('$label: $value', overflow: TextOverflow.ellipsis),
       visualDensity: VisualDensity.compact,
     );
     if (onTap == null) return chip;
