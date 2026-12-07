@@ -1873,6 +1873,7 @@ class _StepCard extends ConsumerWidget {
           diagnostics: result?.manualComponentDiagnostics ?? const [],
           mediaRepository: ref.read(resourceRepositoryProvider),
           weights: result?.weights ?? const {},
+          result: result,
           // Posts as the previews place them, from the current draft (the dialog reads it again after each choice).
           postPlan: () {
             final current = ref.read(calculatorDraftProvider);
@@ -7956,6 +7957,7 @@ class _SetContentsStep extends StatefulWidget {
     required this.diagnostics,
     required this.mediaRepository,
     required this.weights,
+    required this.result,
     required this.postPlan,
     required this.onPostsDialogClosed,
     required this.onModuleFocusChanged,
@@ -7974,6 +7976,7 @@ class _SetContentsStep extends StatefulWidget {
   final List<Map<String, dynamic>> diagnostics;
   final AdminResourceRepository mediaRepository;
   final Map<String, dynamic> weights;
+  final CalculatorResult? result;
   final GeometryPreviewPostPlan Function() postPlan;
   final VoidCallback onPostsDialogClosed;
   final ValueChanged<int?> onModuleFocusChanged;
@@ -7995,6 +7998,7 @@ class _SetContentsCalculationParamsCard extends StatelessWidget {
     required this.onAddWallSealPressurePlateChanged,
     required this.onWallGutterBlendeLongLengthChanged,
     required this.onSetMissingSetPieceAbzugForArticles,
+    required this.onShowInfo,
   });
 
   final bool addWallSealPressurePlate;
@@ -8005,6 +8009,7 @@ class _SetContentsCalculationParamsCard extends StatelessWidget {
   final ValueChanged<bool> onWallGutterBlendeLongLengthChanged;
   final void Function(Iterable<String> articleNos, bool included)
       onSetMissingSetPieceAbzugForArticles;
+  final VoidCallback onShowInfo;
 
   @override
   Widget build(BuildContext context) {
@@ -8043,45 +8048,56 @@ class _SetContentsCalculationParamsCard extends StatelessWidget {
         margin: EdgeInsets.zero,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          child: Row(
             children: [
-              Text(
-                'Calculation parameters',
-                style: Theme.of(context).textTheme.labelLarge,
-              ),
-              const SizedBox(height: 4),
-              Wrap(
-                spacing: 18,
-                runSpacing: 2,
-                children: [
-                  toggle(
-                    label: 'Anpressplatte für Wanddichtung',
-                    tooltip:
-                        'Adds article 6179 with the calculated Träger piece count.',
-                    value: addWallSealPressurePlate,
-                    onChanged: onAddWallSealPressurePlateChanged,
-                  ),
-                  toggle(
-                    label: '16912 als Langmaß',
-                    tooltip:
-                        'Wenn aktiv, wird 16912 als Langmaß (ungeschnitten) ausgeliefert: bis 7000 mm Modulbreite 2 Stk. × Modulbreite, darüber AUFRUNDEN(Breite/7000) × 2 Stk. × halbe Modulbreite; die Glasbreite wird ohne Blenden-Abzug berechnet. Ab 14000 mm manuell eingeben.',
-                    value: wallGutterBlendeLongLength,
-                    onChanged: onWallGutterBlendeLongLengthChanged,
-                  ),
-                  if (missingSetPieceAbzugArticleNos.isNotEmpty)
-                    toggle(
-                      label: 'Include all set shortage Abzug',
-                      tooltip:
-                          'Include or exclude all Abzug positions where the calculated set contains fewer pieces than the matched standard set.',
-                      value: allMissingSetPieceAbzugIncluded,
-                      onChanged: (value) =>
-                          onSetMissingSetPieceAbzugForArticles(
-                        missingSetPieceAbzugArticleNos,
-                        value,
-                      ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Calculation parameters',
+                      style: Theme.of(context).textTheme.labelLarge,
                     ),
-                ],
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 18,
+                      runSpacing: 2,
+                      children: [
+                        toggle(
+                          label: 'Anpressplatte für Wanddichtung',
+                          tooltip:
+                              'Adds article 6179 with the calculated Träger piece count.',
+                          value: addWallSealPressurePlate,
+                          onChanged: onAddWallSealPressurePlateChanged,
+                        ),
+                        toggle(
+                          label: '16912 als Langmaß',
+                          tooltip:
+                              'Wenn aktiv, wird 16912 als Langmaß (ungeschnitten) ausgeliefert: bis 7000 mm Modulbreite 2 Stk. × Modulbreite, darüber AUFRUNDEN(Breite/7000) × 2 Stk. × halbe Modulbreite; die Glasbreite wird ohne Blenden-Abzug berechnet. Ab 14000 mm manuell eingeben.',
+                          value: wallGutterBlendeLongLength,
+                          onChanged: onWallGutterBlendeLongLengthChanged,
+                        ),
+                        if (missingSetPieceAbzugArticleNos.isNotEmpty)
+                          toggle(
+                            label: 'Include all set shortage Abzug',
+                            tooltip:
+                                'Include or exclude all Abzug positions where the calculated set contains fewer pieces than the matched standard set.',
+                            value: allMissingSetPieceAbzugIncluded,
+                            onChanged: (value) =>
+                                onSetMissingSetPieceAbzugForArticles(
+                              missingSetPieceAbzugArticleNos,
+                              value,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                tooltip: 'Set calculation info',
+                icon: const Icon(Icons.info_outline),
+                onPressed: onShowInfo,
               ),
             ],
           ),
@@ -8092,10 +8108,8 @@ class _SetContentsCalculationParamsCard extends StatelessWidget {
 }
 
 class _SetContentsStepState extends State<_SetContentsStep> {
-  /// `AsyncValue.asData` is null while the preview reloads, which used to blank
-  /// the summary chips and collapse their row, so the component list below
-  /// jumped up and back on every refresh. Keeping the last values renders the
-  /// row at a constant height with stable content.
+  /// `AsyncValue.asData` is null while the preview reloads; keeping the last
+  /// values keeps the set info (dialog) stable during a refresh.
   Map<String, dynamic> _lastSource = const <String, dynamic>{};
   List<Map<String, dynamic>> _lastStandardBom = const <Map<String, dynamic>>[];
   List<Map<String, dynamic>> _lastSetDeltaBom = const <Map<String, dynamic>>[];
@@ -8111,6 +8125,112 @@ class _SetContentsStepState extends State<_SetContentsStep> {
         widget.onModuleFocusChanged(1);
       }
     });
+  }
+
+  void _showSetInfo(
+    Map<String, dynamic> source,
+    List<Map<String, dynamic>> standardBom,
+    List<Map<String, dynamic>> setDeltaBom,
+  ) {
+    final key = source['key_json'] is Map ? source['key_json'] as Map : const {};
+    final result = widget.result;
+    double sectionSum(String section, String field) => (result?.visibleLines ?? const <Map<String, dynamic>>[])
+        .where((line) => line['section'] == section)
+        .fold(0.0, (sum, line) => sum + ((line[field] as num?)?.toDouble() ?? 0));
+    String sectionPrice(String section) => result == null
+        ? '—'
+        : '${_moneyFormat.format(sectionSum(section, 'amount'))} · net ${_moneyFormat.format(sectionSum(section, 'netAmount'))}';
+    int deltaCount(String kind) =>
+        setDeltaBom.where((line) => line['source'] is Map && (line['source'] as Map)['delta_kind'] == kind).length;
+    final optionPriceLists = (result?.sources['option_price_list_codes'] as List?)?.join(', ') ?? '';
+
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        void closeAnd(VoidCallback action) {
+          Navigator.of(dialogContext).pop();
+          action();
+        }
+
+        return AlertDialog(
+          title: const Text('Set calculation info'),
+          content: SizedBox(
+            width: 560,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    _InfoChip(
+                      label: 'Rule set',
+                      value: '${source['rule_set_name'] ?? source['rule_set_id'] ?? '—'}',
+                      onTap: '${source['rule_set_id'] ?? ''}'.trim().isEmpty
+                          ? null
+                          : () => closeAnd(() => widget.onOpenRuleSet('${source['rule_set_id']}')),
+                    ),
+                    _InfoChip(
+                      label: 'Matrix',
+                      value: '${source['matrix_name'] ?? source['matrix_code'] ?? '—'}',
+                      onTap: '${source['rule_matrix_id'] ?? ''}'.trim().isEmpty
+                          ? null
+                          : () => closeAnd(() => widget.onOpenRuleMatrix(
+                                '${source['rule_matrix_id']}',
+                                '${source['rule_set_id'] ?? ''}'.trim().isEmpty
+                                    ? null
+                                    : '${source['rule_set_id']}',
+                              )),
+                    ),
+                    _InfoChip(label: 'Row', value: '${source['row_no'] ?? '—'}'),
+                    _InfoChip(
+                      label: 'Kalkulationsmaß',
+                      value: key['width_mm'] == null || key['depth_mm'] == null
+                          ? '—'
+                          : '${key['width_mm']} × ${key['depth_mm']} mm '
+                              '(input ${widget.draft.widthMm ?? '—'} × ${widget.draft.depthMm ?? '—'} mm)',
+                    ),
+                    _InfoChip(
+                      label: 'Standard lines',
+                      value: source.isEmpty ? '—' : '${standardBom.length}',
+                    ),
+                    _InfoChip(
+                      label: 'Delta lines',
+                      value: source.isEmpty
+                          ? '—'
+                          : '${setDeltaBom.length} (Aufpreis ${deltaCount('positive')} · Abzug ${deltaCount('abzug')})',
+                    ),
+                    _InfoChip(
+                      label: 'Set weight',
+                      value: _weightText(widget.weights, 'set_kg', 'set_complete'),
+                    ),
+                    _InfoChip(label: 'Base set price', value: sectionPrice('base_set')),
+                    _InfoChip(label: 'Set delta price', value: sectionPrice('set_delta')),
+                    _InfoChip(label: 'Price list', value: '${result?.sources['price_list_code'] ?? '—'}'),
+                    _InfoChip(
+                      label: 'Delta price list',
+                      value: optionPriceLists.isEmpty ? '—' : optionPriceLists,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  'Prices, weight and price lists come from the last calculation.',
+                  style: Theme.of(dialogContext).textTheme.bodySmall,
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Close'),
+            ),
+          ],
+        );
+      },
+    );
   }
 
   @override
@@ -8159,8 +8279,6 @@ class _SetContentsStepState extends State<_SetContentsStep> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('Set contents / Calculated segments', style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 8),
         _SetContentsCalculationParamsCard(
           addWallSealPressurePlate: widget.draft.addWallSealPressurePlate,
           wallGutterBlendeLongLength: widget.draft.wallGutterBlendeLongLength,
@@ -8173,6 +8291,7 @@ class _SetContentsStepState extends State<_SetContentsStep> {
               widget.notifier.setWallGutterBlendeLongLength,
           onSetMissingSetPieceAbzugForArticles:
               widget.notifier.setMissingSetPieceAbzugForArticles,
+          onShowInfo: () => _showSetInfo(source, standardBom, setDeltaBom),
         ),
         const SizedBox(height: 10),
         //const Text(
@@ -8182,45 +8301,6 @@ class _SetContentsStepState extends State<_SetContentsStep> {
           const LinearProgressIndicator(),
           const SizedBox(height: 8),
         ],
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            _InfoChip(
-              label: 'Rule set',
-              value: '${source['rule_set_name'] ?? source['rule_set_id'] ?? '—'}',
-              onTap: '${source['rule_set_id'] ?? ''}'.trim().isEmpty
-                  ? null
-                  : () => widget.onOpenRuleSet('${source['rule_set_id']}'),
-            ),
-            _InfoChip(
-              label: 'Matrix',
-              value: '${source['matrix_name'] ?? source['matrix_code'] ?? '—'}',
-              onTap: '${source['rule_matrix_id'] ?? ''}'.trim().isEmpty
-                  ? null
-                  : () => widget.onOpenRuleMatrix(
-                        '${source['rule_matrix_id']}',
-                        '${source['rule_set_id'] ?? ''}'.trim().isEmpty
-                            ? null
-                            : '${source['rule_set_id']}',
-                      ),
-            ),
-            _InfoChip(label: 'Row', value: '${source['row_no'] ?? '—'}'),
-            _InfoChip(
-              label: 'Standard lines',
-              value: source.isEmpty ? '—' : '${standardBom.length}',
-            ),
-            _InfoChip(
-              label: 'Delta lines',
-              value: source.isEmpty ? '—' : '${setDeltaBom.length}',
-            ),
-            _InfoChip(
-              label: 'Set weight',
-              value: _weightText(widget.weights, 'set_kg', 'set_complete'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
         widget.preview.maybeWhen(
           error: (error, _) => Padding(
             padding: const EdgeInsets.only(bottom: 8),
