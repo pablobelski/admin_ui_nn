@@ -2974,7 +2974,6 @@ String _templateConstantDescription(String path) {
     'profileSplitThresholdMm': 'Maximum one-piece length for general profiles; longer calculated lengths are divided into the required number of pieces, in millimetres.',
     'allowLowerWidthFallback': 'Allows the TDS standard-set lookup to use the nearest lower available matrix width only after the normal width lookup has no matching row.',
     'allowLowerDepthFallback': 'Allows the TDS standard-set lookup to use the nearest lower available matrix depth only after the requested-depth and widest-module-depth lookups have no matching row.',
-    'gutterSplitThresholdMm': 'Maximum one-piece length used by gutter-related width profiles before they are divided, in millimetres.',
     'coatingMaxLengthMm': 'Legacy special-color parameter retained for compatibility. The current roof engine does not consume it directly.',
     'manualProfileReviewLengthMm': 'Legacy profile-review threshold retained in Parameters. The current roof engine does not consume it directly.',
     'defaultGlassDepthFieldCount': 'Legacy compatibility value retained in Parameters. The current engine starts with one depth field and increases the count from singleGlassFieldMaxBeamLengthMm.',
@@ -9707,7 +9706,7 @@ List<_SetContentVisibleRow> _visibleSetContentRows(CalculatorContext contextData
 }
 
 // "Rinnenstöße und Pfosten". Rinnenstöße: every joint on a beam (numbered left to right along the gutter), every
-// piece within the template limit (gutterSplitThresholdMm); a beam is offered for a cut only between its
+// piece within the template limit (profileSplitThresholdMm); a beam is offered for a cut only between its
 // neighbouring cuts. Pfosten: the supports at corners, Rinnenstöße and module joints are shown for information;
 // each free post goes on a free beam or midway between two beams, between its neighbours, as the previews and the
 // 3D model place it.
