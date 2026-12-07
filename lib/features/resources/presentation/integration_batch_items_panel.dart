@@ -5,6 +5,7 @@ import '../../../core/http/admin_resource_repository.dart';
 import '../../../core/models/admin_resource.dart';
 import '../../../core/navigation/admin_providers.dart';
 import '../../../core/navigation/admin_registry.dart';
+import '../../../core/ui/dialog_message.dart';
 import '../../../core/ui/resource_editor_dialog.dart';
 import '../../../core/ui/searchable_select_form_field.dart';
 import '../../../core/ui/top_notification.dart';
@@ -185,7 +186,7 @@ class _IntegrationBatchItemsPanelState
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text('Delete $_itemTitle?'),
-        content: Text('Delete "$label" from this configuration?'),
+        content: DialogMessage('Delete "$label" from this configuration?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),

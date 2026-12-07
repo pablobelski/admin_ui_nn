@@ -13,6 +13,7 @@ import '../../../core/http/api_client.dart';
 import '../../../core/navigation/admin_providers.dart';
 import '../../../core/navigation/admin_registry.dart';
 import '../../../core/models/admin_resource.dart';
+import '../../../core/ui/dialog_message.dart';
 import '../../../core/ui/json_view_card.dart';
 import '../../../core/ui/media_preview_dialog.dart';
 import '../../../core/ui/top_notification.dart';
@@ -412,7 +413,7 @@ class _CalculatorWorkspacePageState extends ConsumerState<CalculatorWorkspacePag
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Complete the current step'),
-        content: Text(message),
+        content: DialogMessage(message),
         actions: [
           FilledButton(
             onPressed: () => Navigator.of(dialogContext).pop(),
@@ -492,7 +493,7 @@ class _CalculatorWorkspacePageState extends ConsumerState<CalculatorWorkspacePag
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Change model and recalculate?'),
-        content: const Text(
+        content: const DialogMessage(
           'The existing Set contents and Accessory result depend on the selected model. '
           'After the change, the full server calculation will rebuild Set contents and recalculate the result.',
         ),
@@ -533,7 +534,7 @@ class _CalculatorWorkspacePageState extends ConsumerState<CalculatorWorkspacePag
       context: context,
       builder: (_) => AlertDialog(
         title: const Text('Start new calculation?'),
-        content: const Text(
+        content: const DialogMessage(
           'Current calculator input will be cleared. Unsaved changes will be lost.',
         ),
         actions: [
@@ -575,7 +576,7 @@ class _CalculatorWorkspacePageState extends ConsumerState<CalculatorWorkspacePag
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Clear calculator context?'),
-        content: const Text(
+        content: const DialogMessage(
           'The calculator context will be reloaded and the current calculation result will be cleared. Your entered configuration stays in the workspace.',
         ),
         actions: [
@@ -1733,7 +1734,7 @@ class _StepCard extends ConsumerWidget {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Update set contents?'),
-        content: const Text(
+        content: const DialogMessage(
           'Calculated segments will be rebuilt from the current roof geometry. Only real manual changes, excluded segments, manual components and derived-accessory overrides are reapplied by their stable segment IDs. The full server calculation will then run automatically.',
         ),
         actions: [

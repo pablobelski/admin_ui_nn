@@ -5,6 +5,7 @@ import '../../../core/navigation/admin_providers.dart';
 import '../../../core/navigation/admin_registry.dart';
 import '../../../core/navigation/browser_navigation.dart';
 import '../../../core/ui/admin_list_table.dart';
+import '../../../core/ui/dialog_message.dart';
 import '../../../core/ui/header_focus_icon_button.dart';
 import '../../../core/ui/json_view_card.dart';
 import '../../../core/ui/resizable_split_pane.dart';
@@ -676,7 +677,7 @@ class _ValuesTableTab extends ConsumerWidget {
                       context: context,
                       builder: (_) => AlertDialog(
                         title: const Text('Delete reference value?'),
-                        content: Text('Delete ${selectedValue.code}?'),
+                        content: DialogMessage('Delete ${selectedValue.code}?'),
                         actions: [
                           TextButton(
                             onPressed: () => Navigator.of(context).pop(false),

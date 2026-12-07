@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 
 import '../../../core/http/admin_resource_repository.dart';
 import '../../../core/http/api_client.dart';
+import '../../../core/ui/dialog_message.dart';
 import '../../../core/ui/top_notification.dart';
 
 /// Run action of a master data endpoint (Integrations → Integration Endpoints, scope master_data).
@@ -104,7 +105,7 @@ class _MasterDataSyncDialogState extends State<MasterDataSyncDialog> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Start master data sync?'),
-        content: Text(
+        content: DialogMessage(
           'Configurator data will be updated from "${_status?['endpoint_name'] ?? widget.endpointCode}":\n\n$labels\n\n'
           'Records that came from these sheets and are no longer there are deactivated or closed; '
           'changed price lists and the TDS grid get a new version from today.',

@@ -12,6 +12,15 @@ class EmailHtmlFrame extends StatefulWidget {
 
 class _EmailHtmlFrameState extends State<EmailHtmlFrame> {
   web.HTMLIFrameElement? _frame;
+  bool _covered = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // As GlbViewerFrame: no pointer events in the iframe while a dropdown or dialog route is on top of it.
+    _covered = ModalRoute.isCurrentOf(context) == false;
+    _frame?.style.pointerEvents = _covered ? 'none' : 'auto';
+  }
 
   void _updateHtml() {
     _frame?.setAttribute('srcdoc', '<!doctype html><meta charset="utf-8">'
@@ -39,6 +48,7 @@ class _EmailHtmlFrameState extends State<EmailHtmlFrame> {
           ..style.height = '100%'
           ..style.border = '0'
           ..style.backgroundColor = '#ffffff'
+          ..style.pointerEvents = _covered ? 'none' : 'auto'
           ..setAttribute('title', 'Email preview')
           ..setAttribute('sandbox', '')
           ..setAttribute('referrerpolicy', 'no-referrer');

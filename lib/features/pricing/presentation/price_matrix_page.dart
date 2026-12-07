@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import '../../../core/navigation/admin_providers.dart';
 import '../../../core/navigation/admin_registry.dart';
 import '../../../core/ui/admin_list_table.dart';
+import '../../../core/ui/dialog_message.dart';
 import '../../../core/ui/header_focus_icon_button.dart';
 import '../../../core/ui/json_view_card.dart';
 import '../../../core/ui/resizable_split_pane.dart';
@@ -537,7 +538,7 @@ class _MatrixDetailsCard extends ConsumerWidget {
                               context: context,
                               builder: (_) => AlertDialog(
                                 title: const Text('Delete matrix?'),
-                                content: Text('Delete ${matrix.matrixCode} and refresh the list?'),
+                                content: DialogMessage('Delete ${matrix.matrixCode} and refresh the list?'),
                                 actions: [
                                   TextButton(
                                     onPressed: () => Navigator.of(context).pop(false),
@@ -754,7 +755,7 @@ class _CellsTableTab extends ConsumerWidget {
                       context: context,
                       builder: (_) => AlertDialog(
                         title: const Text('Delete cell?'),
-                        content: Text('Delete ${selectedCell.cellRef}?'),
+                        content: DialogMessage('Delete ${selectedCell.cellRef}?'),
                         actions: [
                           TextButton(
                             onPressed: () => Navigator.of(context).pop(false),

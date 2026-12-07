@@ -30,11 +30,22 @@ class _GlbViewerFrameState extends State<GlbViewerFrame> {
 
   late String _viewType;
   String? _objectUrl;
+  web.HTMLIFrameElement? _iframe;
+  bool _covered = false;
 
   @override
   void initState() {
     super.initState();
     _registerView();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Flutter web gives clicks over the iframe to the iframe even under a dialog or menu drawn above it,
+    // so its pointer events are off while another route is on top.
+    _covered = ModalRoute.isCurrentOf(context) == false;
+    _iframe?.style.pointerEvents = _covered ? 'none' : 'auto';
   }
 
   @override
@@ -70,7 +81,9 @@ class _GlbViewerFrameState extends State<GlbViewerFrame> {
         ..style.width = '100%'
         ..style.height = '100%'
         ..style.border = '0'
-        ..style.display = 'block';
+        ..style.display = 'block'
+        ..style.pointerEvents = _covered ? 'none' : 'auto';
+      _iframe = iframe;
       iframe.setAttribute('allowfullscreen', 'true');
 
       if (mode == 'external_url' && externalUrl.isNotEmpty) {

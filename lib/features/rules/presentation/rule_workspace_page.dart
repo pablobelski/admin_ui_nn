@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import '../../../core/navigation/admin_providers.dart';
 import '../../../core/navigation/admin_registry.dart';
 import '../../../core/ui/admin_list_table.dart';
+import '../../../core/ui/dialog_message.dart';
 import '../../../core/ui/header_focus_icon_button.dart';
 import '../../../core/ui/json_view_card.dart';
 import '../../../core/ui/resizable_split_pane.dart';
@@ -468,7 +469,7 @@ class _RuleSetDetailsCard extends ConsumerWidget {
                               context: context,
                               builder: (_) => AlertDialog(
                                 title: const Text('Delete rule set?'),
-                                content: Text('Delete ${ruleSet.name?.trim().isNotEmpty == true ? ruleSet.name! : 'rule set v${ruleSet.version}'}?'),
+                                content: DialogMessage('Delete ${ruleSet.name?.trim().isNotEmpty == true ? ruleSet.name! : 'rule set v${ruleSet.version}'}?'),
                                 actions: [
                                   TextButton(
                                     onPressed: () => Navigator.of(context).pop(false),
@@ -1019,7 +1020,7 @@ class _RuleRowsTab extends ConsumerWidget {
                                     context: context,
                                     builder: (_) => AlertDialog(
                                       title: const Text('Delete row?'),
-                                      content: Text('Delete row ${currentSelectedRow.rowNo}?'),
+                                      content: DialogMessage('Delete row ${currentSelectedRow.rowNo}?'),
                                       actions: [
                                         TextButton(
                                           onPressed: () => Navigator.of(context).pop(false),
@@ -1139,7 +1140,7 @@ class _RuleMatrixDetailTab extends ConsumerWidget {
                               context: context,
                               builder: (_) => AlertDialog(
                                 title: const Text('Delete rule matrix?'),
-                                content: Text('Delete ${matrix.matrixCode}?'),
+                                content: DialogMessage('Delete ${matrix.matrixCode}?'),
                                 actions: [
                                   TextButton(
                                     onPressed: () => Navigator.of(context).pop(false),

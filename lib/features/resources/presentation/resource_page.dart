@@ -13,6 +13,7 @@ import '../../../core/models/admin_state.dart';
 import '../../../core/navigation/admin_providers.dart';
 import '../../../core/navigation/admin_registry.dart';
 import '../../../core/ui/admin_list_table.dart';
+import '../../../core/ui/dialog_message.dart';
 import '../../../core/ui/json_view_card.dart';
 import '../../../core/ui/media_file_actions.dart';
 import '../../../core/ui/media_file_picker.dart';
@@ -1459,7 +1460,7 @@ class _DetailsCardState extends ConsumerState<_DetailsCard> {
                                     context: context,
                                     builder: (dialogContext) => AlertDialog(
                                       title: const Text('Clear password change requirement?'),
-                                      content: const Text(
+                                      content: const DialogMessage(
                                         'The user will be able to continue signing in with the currently assigned password.',
                                       ),
                                       actions: [
@@ -1611,7 +1612,7 @@ class _DetailsCardState extends ConsumerState<_DetailsCard> {
                                         context: context,
                                         builder: (dialogContext) => AlertDialog(
                                           title: Text(isUser ? 'Delete user?' : 'Delete row?'),
-                                          content: Text(
+                                          content: DialogMessage(
                                             isUser
                                                 ? 'Delete $userLabel? The account credentials and organization links will be removed. Historical documents remain available.'
                                                 : 'Delete this record?',
@@ -2212,7 +2213,7 @@ class _QuoteDocumentsTabState extends State<_QuoteDocumentsTab> {
     if (_deletingAll || _deletingIds.isNotEmpty) return;
     final confirmed = await showDialog<bool>(context: context, builder: (dialogContext) => AlertDialog(
       title: const Text('Delete all quote documents?'),
-      content: const Text('Delete all generated documents of this quote from the configurator?'),
+      content: const DialogMessage('Delete all generated documents of this quote from the configurator?'),
       actions: [
         TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
         FilledButton.tonal(onPressed: () => Navigator.of(dialogContext).pop(true), child: const Text('Delete all')),
@@ -2267,7 +2268,7 @@ class _QuoteDocumentsTabState extends State<_QuoteDocumentsTab> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Delete generated document?'),
-        content: Text('Delete "$filename"?'),
+        content: DialogMessage('Delete "$filename"?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
@@ -3892,7 +3893,7 @@ Future<void> loadQuoteToWorkspace(
     context: context,
     builder: (_) => AlertDialog(
       title: const Text('Load quote to workspace?'),
-      content: Text(
+      content: DialogMessage(
         'Quote "$quoteNo" will be loaded into Calculator Workspace. '
         'Current unsaved calculator input will be replaced.',
       ),
