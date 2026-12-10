@@ -169,7 +169,12 @@ class CalculatorDraftNotifier extends Notifier<CalculatorDraft> {
   @override
   CalculatorDraft build() => const CalculatorDraft();
 
+  // Width / Depth filled from the modules or by the server: they follow the modules until the user types own values.
+  int? _autoWidthMm;
+  int? _autoDepthMm;
+
   void loadQuote(LoadedQuote quote) {
+    _autoWidthMm = _autoDepthMm = null;
     state = _withSingleModuleDimensions(
       CalculatorDraft.fromCalculationJson(
         quote.input,
@@ -328,6 +333,8 @@ class CalculatorDraftNotifier extends Notifier<CalculatorDraft> {
 
     final dimensions = input['dimensions'];
     final roof = input['roof'];
+    if (state.widthMm == null) _autoWidthMm = value(dimensions, 'width_mm');
+    if (state.depthMm == null) _autoDepthMm = value(dimensions, 'depth_mm');
     final next = state.copyWith(
       widthMm: state.widthMm ?? value(dimensions, 'width_mm'),
       depthMm: state.depthMm ?? value(dimensions, 'depth_mm'),
@@ -1275,13 +1282,38 @@ class CalculatorDraftNotifier extends Notifier<CalculatorDraft> {
     _ensureSetContentModuleCount(tabIndex + 1);
     if (tabIndex < 0 || tabIndex >= state.setContents.length) return;
     final parsed = int.tryParse(value.trim());
-    if (normalizedKey == 'width_mm') {
+    final widthFollowsModules = state.widthMm != null && state.widthMm == _autoWidthMm;
+    if (normalizedKey == 'width_mm' && !widthFollowsModules) {
       _updateBalancedSetContentModuleDimension(tabIndex, normalizedKey, parsed);
-      return;
+    } else {
+      final tabs = [...state.setContents];
+      tabs[tabIndex] = tabs[tabIndex].withGeometryValue(normalizedKey, parsed);
+      state = state.copyWith(setContents: tabs);
     }
-    final tabs = [...state.setContents];
-    tabs[tabIndex] = tabs[tabIndex].withGeometryValue(normalizedKey, parsed);
-    state = state.copyWith(setContents: tabs);
+    _fillTotalsFromModules();
+  }
+
+  /// Empty Width / Depth take the module values as soon as every module has them (sum of the widths, deepest
+  /// module, as the server fills them) and keep following the modules until the user types own values.
+  void _fillTotalsFromModules() {
+    final tabs = state.setContents;
+    int? total(Iterable<int?> values, int Function(int, int) combine) =>
+        values.isNotEmpty && values.every((value) => value != null && value > 0)
+            ? values.cast<int>().reduce(combine)
+            : null;
+    final width = total(tabs.map((tab) => tab.moduleWidthMm), (a, b) => a + b);
+    final depth = total(tabs.map((tab) => tab.moduleDepthMm), math.max);
+    final fillWidth = state.widthMm == null || state.widthMm == _autoWidthMm;
+    final fillDepth = state.depthMm == null || state.depthMm == _autoDepthMm;
+    if (fillWidth) _autoWidthMm = width;
+    if (fillDepth) _autoDepthMm = depth;
+    if ((!fillWidth || state.widthMm == width) && (!fillDepth || state.depthMm == depth)) return;
+    state = state.copyWith(
+      widthMm: fillWidth ? width : state.widthMm,
+      clearWidth: fillWidth && width == null,
+      depthMm: fillDepth ? depth : state.depthMm,
+      clearDepth: fillDepth && depth == null,
+    );
   }
 
   void setSetContentModuleWallGutterBlendeRules(int tabIndex, bool enabled) {

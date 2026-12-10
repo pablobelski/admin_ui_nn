@@ -3176,6 +3176,12 @@ class _DimensionsStepState extends State<_DimensionsStep> {
     _sync(_angle, _effectiveAngle(widget.draft));
     _angleErrorText = _angleValidationMessage(_angle.text);
     _syncModelDrivenState();
+    final depthChanged = _effectiveDepth(oldWidget.draft) != _effectiveDepth(widget.draft);
+    if (depthChanged || oldWidget.draft.roofAngleDeg != widget.draft.roofAngleDeg) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _fillCalculatedHeights(depthChanged: depthChanged);
+      });
+    }
     // A newly appearing depth cut of the profiles switches the Statikträger on; switching it off
     // afterwards is kept (the server then warns with static_beam_required).
     if (!widget.draft.addStaticBeamAssembly
@@ -3358,8 +3364,28 @@ class _DimensionsStepState extends State<_DimensionsStep> {
     }
   }
 
-  void _recalculateFrontHeightFromAngle(int? angle, {int? rearHeight, int? depthMm}) {
-    if (_frontHeight.text.trim().isEmpty) return;
+  // Empty Höhe UKW / UKR get the values the calculation uses as soon as angle and depth are known (UKW: template
+  // default, or from UKR and the angle; UKR from UKW, depth and angle). A depth change (also of a module) keeps UKR
+  // on the angle, as typing the depth does. A field the user clears stays empty until angle or depth change.
+  void _fillCalculatedHeights({required bool depthChanged}) {
+    final draft = widget.draft;
+    final angle = draft.roofAngleDeg;
+    final depth = _effectiveDepth(draft);
+    if (angle == null || _angleErrorText != null || depth == null || depth <= 0) return;
+    final front = draft.roofFrontHeightMm;
+    final rear = _effectiveRearHeight(draft) ??
+        (front != null
+            ? (front + math.tan(angle * math.pi / 180) * depth).round()
+            : widget.selectedTemplate?.defaultHeightMm);
+    if (rear == null) return;
+    if (_effectiveRearHeight(draft) == null) widget.notifier.setHeight('$rear');
+    if (front == null || depthChanged) {
+      _recalculateFrontHeightFromAngle(angle, rearHeight: rear, depthMm: depth, fillEmpty: true);
+    }
+  }
+
+  void _recalculateFrontHeightFromAngle(int? angle, {int? rearHeight, int? depthMm, bool fillEmpty = false}) {
+    if (!fillEmpty && _frontHeight.text.trim().isEmpty) return;
     final rear = rearHeight ?? _effectiveRearHeight(widget.draft);
     final depth = depthMm ?? _effectiveDepth(widget.draft);
     if (angle == null || rear == null || depth == null || depth <= 0) return;
