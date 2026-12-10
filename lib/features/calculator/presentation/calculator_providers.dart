@@ -318,6 +318,32 @@ class CalculatorDraftNotifier extends Notifier<CalculatorDraft> {
         clearRoofFrontHeight: value == null,
       );
 
+  /// Width, depth and Höhe UKW / UKR left empty get the values the server calculated (from the modules and the roof
+  /// geometry), as the saved quote keeps them; entering them stays optional.
+  void fillCalculatedDimensions(Map<dynamic, dynamic> input) {
+    int? value(Object? map, String key) {
+      final raw = map is Map ? map[key] : null;
+      return raw is num ? raw.round() : null;
+    }
+
+    final dimensions = input['dimensions'];
+    final roof = input['roof'];
+    final next = state.copyWith(
+      widthMm: state.widthMm ?? value(dimensions, 'width_mm'),
+      depthMm: state.depthMm ?? value(dimensions, 'depth_mm'),
+      heightMm: state.heightMm ?? value(dimensions, 'height_mm'),
+      roofRearHeightMm: state.roofRearHeightMm ?? value(roof, 'rear_height_mm'),
+      roofFrontHeightMm: state.roofFrontHeightMm ?? value(roof, 'front_height_mm'),
+    );
+    if (next.widthMm != state.widthMm ||
+        next.depthMm != state.depthMm ||
+        next.heightMm != state.heightMm ||
+        next.roofRearHeightMm != state.roofRearHeightMm ||
+        next.roofFrontHeightMm != state.roofFrontHeightMm) {
+      state = next;
+    }
+  }
+
   void setForceOddBeams(bool value) => state = state.copyWith(forceOddBeams: value);
 
   void setWallMounted(bool value) => state = state.copyWith(

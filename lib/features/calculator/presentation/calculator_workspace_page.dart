@@ -244,6 +244,7 @@ class _CalculatorWorkspacePageState extends ConsumerState<CalculatorWorkspacePag
                             needsRecalculation: needsRecalculation,
                             isSavingQuote: _isSavingQuote,
                             onSaveQuote: () => _showSaveQuoteDialog(context),
+                            onReloadQuote: () => _reloadSavedQuote(context),
                             documentsRepository: ref.read(calculatorRepositoryProvider),
                             onQuoteSubmitted: _quoteSubmitted,
                             onQuoteStatusChanged: _quoteStatusChanged,
@@ -323,6 +324,7 @@ class _CalculatorWorkspacePageState extends ConsumerState<CalculatorWorkspacePag
                             needsRecalculation: needsRecalculation,
                             isSavingQuote: _isSavingQuote,
                             onSaveQuote: () => _showSaveQuoteDialog(context),
+                            onReloadQuote: () => _reloadSavedQuote(context),
                             documentsRepository: ref.read(calculatorRepositoryProvider),
                             onQuoteSubmitted: _quoteSubmitted,
                             onQuoteStatusChanged: _quoteStatusChanged,
@@ -641,6 +643,10 @@ class _CalculatorWorkspacePageState extends ConsumerState<CalculatorWorkspacePag
           ref.read(calculatorDraftProvider.notifier).setCompletionWeek(completionWeek);
         }
       }
+      // Empty width, depth, Höhe UKW / UKR: the fields show the values the server calculated.
+      if (rawInput is Map) {
+        ref.read(calculatorDraftProvider.notifier).fillCalculatedDimensions(rawInput);
+      }
       // The server switches the Statikträger on at a profile cut (not switched off by hand): the switch follows.
       final rawRoof = rawInput is Map ? rawInput['roof'] : null;
       if (rawRoof is Map && rawRoof['add_static_beam_assembly'] == true && !draft.addStaticBeamAssembly) {
@@ -735,6 +741,56 @@ class _CalculatorWorkspacePageState extends ConsumerState<CalculatorWorkspacePag
 
     if (mode == null || !context.mounted) return;
     await _saveQuote(context, mode);
+  }
+
+  // "Reload": the saved data of the loaded quote back into the calculator; unsaved changes are discarded.
+  Future<void> _reloadSavedQuote(BuildContext context) async {
+    final quoteId = ref.read(loadedQuoteProvider)?.id ?? _savedQuote?.id;
+    if (quoteId == null || quoteId.isEmpty) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Reload saved quote?'),
+        content: const DialogMessage(
+          'The saved data of this quote is loaded into the calculator again. Unsaved changes are discarded.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton.icon(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            icon: const Icon(Icons.restore),
+            label: const Text('Reload'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+
+    try {
+      final quote = await ref.read(calculatorRepositoryProvider).loadQuoteForWorkspace(quoteId);
+      if (!mounted || !context.mounted) return;
+      ref.read(loadedQuoteProvider.notifier).set(quote);
+      ref.read(calculatorDraftProvider.notifier).loadQuote(quote);
+      final result = quote.resultJson == null ? null : CalculatorResult.fromJson(quote.resultJson!);
+      setState(() {
+        _calculatedResult = result;
+        _calculatedPriceSignature = result == null
+            ? null
+            : _priceSignature(CalculatorDraft.fromCalculationJson(quote.input, productFamilyId: quote.productFamilyId));
+      });
+      if (result == null) {
+        ref.read(calculatorResultProvider.notifier).clear();
+      } else {
+        ref.read(calculatorResultProvider.notifier).setData(result);
+      }
+      showTopNotification(context, 'Saved quote reloaded: ${quote.quoteNo}', type: TopNotificationType.success);
+    } catch (error) {
+      if (!context.mounted) return;
+      showTopNotification(context, 'Reload of the saved quote failed: $error', type: TopNotificationType.error);
+    }
   }
 
 
@@ -13496,6 +13552,7 @@ class _ResultPanel extends StatelessWidget {
     required this.highlightedManufacturingFieldKind,
     required this.mediaRepository,
     required this.onSaveQuote,
+    required this.onReloadQuote,
     required this.documentsRepository,
     required this.onQuoteSubmitted,
     required this.onQuoteStatusChanged,
@@ -13518,6 +13575,7 @@ class _ResultPanel extends StatelessWidget {
   final AdminResourceRepository mediaRepository;
   final LoadedQuote? loadedQuote;
   final VoidCallback onSaveQuote;
+  final VoidCallback onReloadQuote;
   final CalculatorRepository documentsRepository;
   final Future<void> Function(QuoteSubmitResult result) onQuoteSubmitted;
   final Future<void> Function(QuoteStatusChangeResult result)
@@ -13622,6 +13680,7 @@ class _ResultPanel extends StatelessWidget {
                   savedQuote: savedQuote,
                   canPrint: loadedQuote != null || savedQuote != null,
                   onSaveQuote: onSaveQuote,
+                  onReloadQuote: onReloadQuote,
                   quoteId: loadedQuote?.id ?? savedQuote?.id,
                   buyerOrganizationId: loadedQuote?.buyerOrganizationId ?? draft.organizationId,
                   documentsRepository: documentsRepository,
@@ -13687,6 +13746,7 @@ class _ResultPanel extends StatelessWidget {
                   savedQuote: savedQuote,
                   canPrint: loadedQuote != null || savedQuote != null,
                   onSaveQuote: onSaveQuote,
+                  onReloadQuote: onReloadQuote,
                   quoteId: loadedQuote?.id ?? savedQuote?.id,
                   buyerOrganizationId: loadedQuote?.buyerOrganizationId ?? draft.organizationId,
                   documentsRepository: documentsRepository,
@@ -13804,6 +13864,7 @@ class _ResultPanel extends StatelessWidget {
                 savedQuote: savedQuote,
                 canPrint: loadedQuote != null || savedQuote != null,
                 onSaveQuote: onSaveQuote,
+                onReloadQuote: onReloadQuote,
                 quoteId: loadedQuote?.id ?? savedQuote?.id,
                 buyerOrganizationId: loadedQuote?.buyerOrganizationId ?? draft.organizationId,
                 documentsRepository: documentsRepository,
@@ -13899,6 +13960,7 @@ class _ResultPanel extends StatelessWidget {
           savedQuote: savedQuote,
           canPrint: loadedQuote != null || savedQuote != null,
           onSaveQuote: onSaveQuote,
+          onReloadQuote: onReloadQuote,
           quoteId: loadedQuote?.id ?? savedQuote?.id,
           buyerOrganizationId: loadedQuote?.buyerOrganizationId ?? draft.organizationId,
           documentsRepository: documentsRepository,
@@ -14246,6 +14308,7 @@ class _ResultActions extends StatelessWidget {
     required this.savedQuote,
     required this.canPrint,
     required this.onSaveQuote,
+    required this.onReloadQuote,
     required this.quoteId,
     required this.documentsRepository,
     this.buyerOrganizationId,
@@ -14259,6 +14322,7 @@ class _ResultActions extends StatelessWidget {
   final SavedQuote? savedQuote;
   final bool canPrint;
   final VoidCallback onSaveQuote;
+  final VoidCallback onReloadQuote;
   final String? quoteId;
   final String? buyerOrganizationId;
   final CalculatorRepository documentsRepository;
@@ -14291,6 +14355,14 @@ class _ResultActions extends StatelessWidget {
                     ),
               ),
             ),
+          if ((quoteId ?? '').isNotEmpty) ...[
+            IconButton(
+              tooltip: 'Reload the saved quote',
+              onPressed: isSavingQuote ? null : onReloadQuote,
+              icon: const Icon(Icons.restore),
+            ),
+            const SizedBox(width: 4),
+          ],
           OutlinedButton.icon(
             onPressed: canSaveQuote && !isSavingQuote ? onSaveQuote : null,
             icon: isSavingQuote
